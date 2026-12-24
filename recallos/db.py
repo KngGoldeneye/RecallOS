@@ -1,0 +1,250 @@
+"""SQLite storage: captures, full-text index (FTS5) and vector index (sqlite-vec)."""
+
+import re
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+import sqlite_vec
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS captures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,              -- first seen (unix time)
+    last_ts REAL NOT NULL,         -- last seen unchanged
+    app TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    url_source TEXT NOT NULL DEFAULT '',   -- browser | history | ocr
+    file_path TEXT NOT NULL DEFAULT '',
+    app_path TEXT NOT NULL DEFAULT '',
+    shot TEXT NOT NULL,            -- file name inside shots/
+    text TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    stage INTEGER NOT NULL DEFAULT 0,      -- 0 captured, 1 text read, 2 embedded
+    vision_done INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS captures_ts ON captures(ts);
+CREATE INDEX IF NOT EXISTS captures_stage ON captures(stage);
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    capture_id INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
+    text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chunks_capture ON chunks(capture_id);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
+    title, app, link, text, tokenize = 'porter unicode61'
+);
+"""
+
+
+class Store:
+    """One connection. Use one Store per thread."""
+
+    def __init__(self, path: Path, shots: Path):
+        self.shots = shots
+        path.touch(mode=0o600)
+        self.con = sqlite3.connect(path, timeout=30, isolation_level=None)
+        self.con.row_factory = sqlite3.Row
+        self.con.execute("PRAGMA journal_mode = WAL")
+        self.con.execute("PRAGMA foreign_keys = ON")
+        self.con.execute("PRAGMA secure_delete = ON")  # overwrite deleted text
+        self.con.executescript(SCHEMA)
+        self.con.execute("INSERT INTO fts(fts, rank) VALUES ('secure-delete', 1)")
+        self.has_vec = False
+        try:
+            self.con.enable_load_extension(True)
+            sqlite_vec.load(self.con)
+            self.con.enable_load_extension(False)
+            self.has_vec = True
+        except (AttributeError, sqlite3.Error):
+            pass  # this Python's SQLite can't load extensions: keyword search only
+
+    def close(self):
+        self.con.close()
+
+    @contextmanager
+    def tx(self):
+        self.con.execute("BEGIN IMMEDIATE")
+        try:
+            yield self.con
+        except BaseException:
+            self.con.execute("ROLLBACK")
+            raise
+        self.con.execute("COMMIT")
+
+    # --- meta ---
+    def meta(self, key: str) -> str | None:
+        row = self.con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def _set_meta(self, key: str, value):
+        self.con.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, str(value)))
+
+    # --- writing ---
+    def add_capture(self, ts: float, shot: str, ctx) -> int:
+        return self.con.execute(
+            "INSERT INTO captures(ts, last_ts, app, title, url, url_source, file_path, app_path,"
+            " shot) VALUES (?,?,?,?,?,?,?,?,?)",
+            (ts, ts, ctx.app, ctx.title, ctx.url, ctx.url_source, ctx.file_path, ctx.app_path,
+             shot),
+        ).lastrowid
+
+    def touch(self, capture_id: int, ts: float):
+        self.con.execute("UPDATE captures SET last_ts = ? WHERE id = ?", (ts, capture_id))
+
+    def set_text(self, capture_id: int, text: str, url: str, url_source: str):
+        with self.tx():
+            self.con.execute(
+                "UPDATE captures SET text = ?, url = ?, url_source = ?, stage = 1 WHERE id = ?",
+                (text, url, url_source, capture_id),
+            )
+            self._index(capture_id)
+
+    def set_description(self, capture_id: int, description: str):
+        """Save the vision model's description; the capture is then embedded again."""
+        with self.tx():
+            self.con.execute(
+                "UPDATE captures SET description = ?, vision_done = 1,"
+                " stage = CASE WHEN ? = '' THEN stage ELSE min(stage, 1) END WHERE id = ?",
+                (description, description, capture_id),
+            )
+            self._index(capture_id)
+
+    def _index(self, capture_id: int):
+        self.con.execute("DELETE FROM fts WHERE rowid = ?", (capture_id,))
+        self.con.execute(
+            "INSERT INTO fts(rowid, title, app, link, text) SELECT id, title, app,"
+            " url || ' ' || file_path, text || char(10) || description"
+            " FROM captures WHERE id = ?",
+            (capture_id,),
+        )
+
+    def set_embeddings(self, capture_id: int, model: str, chunks: list[str], vectors: list):
+        with self.tx():
+            # It may have been forgotten while the model was working.
+            if not self.con.execute(
+                "SELECT 1 FROM captures WHERE id = ?", (capture_id,)
+            ).fetchone():
+                return
+            if vectors:
+                self._ensure_vec(model, len(vectors[0]))
+            self._drop_chunks([capture_id])
+            for chunk, vector in zip(chunks, vectors, strict=True):
+                rowid = self.con.execute(
+                    "INSERT INTO chunks(capture_id, text) VALUES (?, ?)", (capture_id, chunk)
+                ).lastrowid
+                self.con.execute(
+                    "INSERT INTO vec(rowid, embedding) VALUES (?, ?)",
+                    (rowid, sqlite_vec.serialize_float32(vector)),
+                )
+            self.con.execute("UPDATE captures SET stage = 2 WHERE id = ?", (capture_id,))
+
+    def _ensure_vec(self, model: str, dim: int):
+        if self.meta("embed_model") is None:
+            self.con.execute(
+                f"CREATE VIRTUAL TABLE vec USING vec0(embedding float[{int(dim)}]"
+                " distance_metric=cosine)"
+            )
+            self._set_meta("embed_model", model)
+            self._set_meta("embed_dim", dim)
+
+    def reset_embeddings(self):
+        with self.tx():
+            self.con.execute("DELETE FROM chunks")
+            if self.meta("embed_model") is not None:
+                self.con.execute("DROP TABLE vec")
+            self.con.execute("DELETE FROM meta WHERE key IN ('embed_model', 'embed_dim')")
+            self.con.execute("UPDATE captures SET stage = 1 WHERE stage = 2")
+
+    def _drop_chunks(self, ids: list[int]):
+        for cid in ids:
+            if self.meta("embed_model") is not None:
+                for (chunk,) in self.con.execute(
+                    "SELECT id FROM chunks WHERE capture_id = ?", (cid,)
+                ).fetchall():
+                    self.con.execute("DELETE FROM vec WHERE rowid = ?", (chunk,))
+            self.con.execute("DELETE FROM chunks WHERE capture_id = ?", (cid,))
+
+    def delete(self, ids: list[int]) -> int:
+        """Remove captures, their index entries and their screenshots."""
+        if not ids:
+            return 0
+        if not self.has_vec and self.meta("embed_model") is not None:
+            raise RuntimeError("sqlite-vec cannot be loaded, so vectors cannot be deleted")
+        shots = []
+        with self.tx():
+            self._drop_chunks(ids)
+            for cid in ids:
+                row = self.con.execute("SELECT shot FROM captures WHERE id = ?", (cid,)).fetchone()
+                if row:
+                    shots.append(row[0])
+                    self.con.execute("DELETE FROM fts WHERE rowid = ?", (cid,))
+                    self.con.execute("DELETE FROM captures WHERE id = ?", (cid,))
+        for shot in shots:
+            (self.shots / shot).unlink(missing_ok=True)
+        self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return len(shots)
+
+    # --- reading ---
+    def get(self, capture_id: int):
+        return self.con.execute("SELECT * FROM captures WHERE id = ?", (capture_id,)).fetchone()
+
+    @staticmethod
+    def _where(start, end, app) -> tuple[str, list]:
+        """Captures that were on screen at some point in [start, end)."""
+        sql, args = "1", []
+        if start is not None:
+            sql, args = sql + " AND c.last_ts >= ?", [*args, start]
+        if end is not None:
+            sql, args = sql + " AND c.ts < ?", [*args, end]
+        if app:
+            sql, args = sql + " AND instr(lower(c.app), lower(?)) > 0", [*args, app]
+        return sql, args
+
+    def select_ids(self, start=None, end=None, app=None) -> list[int]:
+        where, args = self._where(start, end, app)
+        return [r[0] for r in self.con.execute(f"SELECT id FROM captures c WHERE {where}", args)]
+
+    def recent(self, limit, start=None, end=None, app=None) -> list[int]:
+        where, args = self._where(start, end, app)
+        return [r[0] for r in self.con.execute(
+            f"SELECT id FROM captures c WHERE {where} ORDER BY ts DESC LIMIT ?", [*args, limit])]
+
+    def keyword(self, words: list[str], limit, start=None, end=None, app=None) -> list[int]:
+        terms = [t for w in words for t in re.findall(r"\w+", w)]
+        if not terms:
+            return []
+        where, args = self._where(start, end, app)
+        match = " OR ".join(f'"{t}"' for t in terms)
+        return [r[0] for r in self.con.execute(
+            "SELECT c.id FROM fts JOIN captures c ON c.id = fts.rowid"
+            f" WHERE fts MATCH ? AND {where} ORDER BY bm25(fts, 4, 2, 3, 1) LIMIT ?",
+            [match, *args, limit])]
+
+    def semantic(self, vector, limit, start=None, end=None, app=None) -> list[tuple[int, str]]:
+        """Nearest captures as (id, best matching chunk), closest first."""
+        if not self.has_vec or self.meta("embed_dim") != str(len(vector)):
+            return []
+        where, args = self._where(start, end, app)
+        scope = "" if where == "1" else (
+            " AND rowid IN (SELECT k.id FROM chunks k JOIN captures c ON c.id = k.capture_id"
+            f" WHERE {where})")
+        rows = self.con.execute(
+            "SELECT k.capture_id, k.text FROM (SELECT rowid AS rid, distance FROM vec"
+            f" WHERE embedding MATCH ? AND k = ?{scope}) v"
+            " JOIN chunks k ON k.id = v.rid ORDER BY v.distance",
+            [sqlite_vec.serialize_float32(vector), min(limit * 4, 4000), *args],
+        )
+        best: dict[int, str] = {}
+        for cid, text in rows:
+            best.setdefault(cid, text)
+        return list(best.items())[:limit]
+
+    def stats(self) -> dict:
+        row = self.con.execute(
+            "SELECT count(*) n, min(ts) first, max(last_ts) last,"
+            " coalesce(sum(stage = 0), 0) unread, coalesce(sum(stage = 1), 0) unembedded"
+            " FROM captures").fetchone()
+        return dict(row)
