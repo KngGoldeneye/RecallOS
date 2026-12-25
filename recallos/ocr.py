@@ -73,13 +73,18 @@ def read(image: Image.Image, choice: str = "auto", language: str = "eng") -> str
     return "\n".join(line for line in lines if any(c.isalnum() for c in line))
 
 
+def _enlarge(image: Image.Image) -> Image.Image:
+    """Double a normal-density screen: its text is too small to be read well."""
+    if image.width > 2000:
+        return image
+    return image.resize((image.width * 2, image.height * 2), Image.LANCZOS)
+
+
 def _tesseract(image: Image.Image, language: str) -> str:
     exe = tesseract_path()
     if not exe:
         raise OcrError("Tesseract is not installed")
-    image = image.convert("L")
-    if image.width <= 2000:  # normal-density screen: text is too small for Tesseract
-        image = image.resize((image.width * 2, image.height * 2), Image.LANCZOS)
+    image = _enlarge(image.convert("L"))
     try:
         done = subprocess.run(
             [exe, "stdin", "stdout", "-l", language],
@@ -113,7 +118,7 @@ def _windows(image: Image.Image) -> str:
     from winrt.windows.storage.streams import DataWriter
 
     limit = OcrEngine.max_image_dimension
-    image = image.convert("RGBA")
+    image = _enlarge(image).convert("RGBA")
     if max(image.size) > limit:
         image.thumbnail((limit, limit))
     writer = DataWriter()

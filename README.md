@@ -23,13 +23,35 @@ You need Python 3.11+ and [Ollama](https://ollama.com/download).
 
 | System | Also needed |
 | --- | --- |
+| Windows 10 or 11 | Nothing: Windows' own OCR reads the text |
 | macOS | Nothing: Apple Vision reads the text |
 | Linux (X11) | `sudo apt install tesseract-ocr xdotool` |
-| Windows | [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki), on your `PATH` |
+
+**Windows**, in PowerShell (open a new window after the first line, so the programs are found):
+
+```powershell
+winget install Python.Python.3.13 Git.Git Ollama.Ollama
+```
+
+```powershell
+git clone https://github.com/KngGoldeneye/RecallOS.git
+cd RecallOS
+py -m venv .venv
+.venv\Scripts\pip install .
+ollama pull nomic-embed-text
+ollama pull llama3.2:3b
+ollama pull moondream
+.venv\Scripts\recallos doctor
+.venv\Scripts\recallos start
+```
+
+Type `.venv\Scripts\recallos` wherever this page says `recallos`.
+
+**macOS and Linux**:
 
 ```bash
 git clone https://github.com/KngGoldeneye/RecallOS.git && cd RecallOS
-python3 -m venv .venv && . .venv/bin/activate    # Windows: .venv\Scripts\activate
+python3 -m venv .venv && . .venv/bin/activate
 pip install .
 ollama pull nomic-embed-text    # search by meaning
 ollama pull llama3.2:3b         # answers
@@ -40,9 +62,10 @@ recallos doctor                 # says what is missing
 **macOS** asks for Screen Recording, Accessibility and Automation permission for your terminal.
 Grant all three: they provide the picture, the active window and the browser's URL.
 
-**Status:** tested end to end on Linux/X11 with Chrome. The macOS and Windows parts are written but
-have not been run on real machines yet. Wayland is not supported, because it does not allow
-background screenshots.
+**Status:** every push is tested on a real Windows desktop with Chrome, Edge and Notepad
+(`tests/windows_desktop.py`), though without Ollama. Linux/X11 was tested end to end with Chrome and
+Ollama. The macOS part is written but has not been run yet. Wayland is not supported, because it does
+not allow background screenshots.
 
 ## Use
 
@@ -63,8 +86,10 @@ Ollama is back.
 
 1. **Capture** (`daemon.py`): looks at the screen every 3 seconds and saves it only if it changed.
 2. **Context** (`context.py`, `history.py`): records the app, window title, file and URL. On macOS
-   the browser gives the URL; elsewhere it is looked up in the browser's local history.
-3. **Read** (`ocr.py`): Apple Vision or Tesseract. A vision model describes screens with little text.
+   the browser gives the URL; elsewhere it is looked up in the browser's local history. On Windows,
+   a file's path comes from the program's command line or the list of recently opened files.
+3. **Read** (`ocr.py`): Windows OCR, Apple Vision or Tesseract. A vision model describes screens with
+   little text.
 4. **Index** (`db.py`): one SQLite file with a keyword index (FTS5) and vectors (sqlite-vec).
 5. **Search** (`search.py`, `timeparse.py`): time filter, then keyword and vector results merged.
 6. **Answer** (`rag.py`): the best records go to a local model, which must name its sources.
@@ -81,7 +106,11 @@ Your captures can contain anything that was on your screen. Please know what is 
   encryption (FileVault, BitLocker, LUKS).
 - Password managers and private browser windows are skipped. Add your own apps, titles and sites in
   `~/.recallos/config.toml`, then restart.
-- These rules look at the **active** window. Another window visible beside it is captured too.
+- On **Windows**, these windows are also blacked out when they are visible beside or behind the active
+  one. So is every background Chrome, Edge, Brave or Vivaldi window, as it could be incognito; it is
+  recorded once you switch to it. `exclude_urls` cannot recognise a site in a background Firefox
+  window.
+- On **macOS and Linux**, only the active window is checked. Others visible beside it are captured too.
 - On Linux and Windows, Chrome-type browsers do not reveal that a window is incognito. RecallOS
   therefore deletes, unread and after about 20 seconds, any page that is not in the browser's
   history. A page you have *also* visited normally is not caught by this. Browsers with a custom

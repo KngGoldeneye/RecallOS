@@ -14,8 +14,6 @@ import threading
 import time
 from pathlib import Path
 
-from PIL import Image
-
 PAGES = {
     "audio": ("wavekit: DSP toolkit", "Low-latency filters and pitch detection"),
     "secret": ("Surprise party", "zanzibar incognito"),
@@ -27,7 +25,7 @@ failures = []
 
 
 def check(name, ok, detail=""):
-    print(f"{'ok  ' if ok else 'FAIL'} {name} {detail}", flush=True)
+    print(f"{'ok  ' if ok else 'FAIL'} {name}", flush=True)
     if not ok:
         failures.append(name)
         # Shown on the run's summary page.
@@ -108,19 +106,13 @@ rows = [dict(r) for r in con.execute(
     "SELECT id, app, title, url, url_source, file_path, stage, text, shot FROM captures")]
 con.close()
 for r in rows:
-    print(r)
-if rows:
-    from recallos import ocr
-    for r in rows:
-        image = Image.open(home / "shots" / r["shot"])
-        print(r["id"], image.size, "at double size:", ocr.read(
-            image.resize((image.width * 2, image.height * 2), Image.LANCZOS))[:1500])
+    print({**r, "text": r["text"][:300]})
 page = [r for r in rows if r["url"] == url + "audio.html"]
 check("page has its exact URL", any(r["url_source"] == "history" for r in page), rows)
 check("page text is read", any("pitch detection" in r["text"] for r in page), page)
 note = [r for r in rows if r["title"].endswith("Notepad")]
 check("file has its exact path", any(r["file_path"] == str(document) for r in note), rows)
-check("file text is read", any("cinnamon" in r["text"] for r in note), note)
+check("file text is read", any("Buy oranges and cinnamon" in r["text"] for r in note), note)
 check("private windows are not kept",
       not any("zanzibar" in r["text"] or "Surprise" in r["title"] for r in rows), rows)
 check("search works", url + "audio.html" in recallos("search", "pitch", "detection").stdout)
