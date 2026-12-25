@@ -209,6 +209,24 @@ def test_window_and_monitors_are_read_one_by_one(cfg, store, monkeypatch):
     assert (row["text"], row["front_chars"]) == ("at 1.5\nat 1.5\nat 1.0", 6)
 
 
+def test_unchanged_areas_are_read_only_once(cfg, store, screen, monkeypatch):
+    screen["areas"] = [(0, 0, 320, 360, 1.0), (320, 0, 640, 360, 1.0)]
+    screen["image"] = Image.effect_noise((640, 360), 50).convert("RGB")
+    monkeypatch.setattr(context, "active_frame", lambda: (20, 20, 220, 220))
+    seen = []
+    monkeypatch.setattr(daemon.ocr, "read", lambda im, *a: seen.append(im.size) or str(im.size))
+    capturer, indexer = daemon.Capturer(cfg, store), daemon.Indexer(cfg, store)
+    first = capturer.tick()
+    indexer._read_one(False)
+    assert seen == [(200, 200), (320, 360), (320, 360)]
+    screen["image"] = screen["image"].copy()
+    screen["image"].paste((255, 255, 255), (30, 30, 200, 200))  # inside the active window
+    second = capturer.tick()
+    indexer._read_one(False)
+    assert seen[3:] == [(200, 200)]
+    assert store.get(first)["text"] == store.get(second)["text"]
+
+
 def test_picture_beside_a_full_window_is_described(cfg, store, monkeypatch):
     for front_known in (True, False):
         name = f"{front_known}.png"
@@ -245,7 +263,7 @@ def test_database_from_first_version_is_upgraded(cfg):
         store = Store(cfg.db_path, cfg.shots)
         row = store.get(1)
         store.close()
-    size = [p.size for p, _ in daemon.parts(Image.new("RGB", (30, 20)), row)]
+    size = [p.size for p, _, _ in daemon.parts(Image.new("RGB", (30, 20)), row)]
     assert size == [(30, 20)]
 
 
