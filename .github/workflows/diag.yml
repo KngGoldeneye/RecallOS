@@ -1,26 +1,28 @@
-name: diag
-on: push
-permissions: {contents: read}
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
-  windows-ollama:
+  windows-old:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: {python-version: "3.13"}
       - run: pip install .
-      - name: driver
+      - name: Install Tesseract
+        timeout-minutes: 5
+        run: winget install UB-Mannheim.TesseractOCR --accept-source-agreements --accept-package-agreements --disable-interactivity
+      - name: Add two virtual monitors
         timeout-minutes: 3
         run: |
           curl.exe -fsSL -o m.zip https://www.amyuni.com/downloads/usbmmidd_v2.zip
-          (Get-FileHash m.zip).Hash
-          Expand-Archive m.zip m; Get-ChildItem -Recurse m | Select-Object FullName, Length | Format-Table -AutoSize
-          Set-Location (Get-ChildItem -Recurse m -Filter usbmmidd.inf | Select-Object -First 1).DirectoryName
-          Get-AuthenticodeSignature deviceinstaller64.exe, *.cat | Format-List Path, Status, SignerCertificate
+          if ((Get-FileHash m.zip).Hash -ne "629B51E9944762BAE73948171C65D09A79595CF4C771A82EBC003FBBA5B24F51") { throw "the driver has changed" }
+          Expand-Archive m.zip m
+          Set-Location m\usbmmidd_v2
           ./deviceinstaller64.exe install usbmmidd.inf usbmmidd
           ./deviceinstaller64.exe enableidd 1
           ./deviceinstaller64.exe enableidd 1
           Start-Sleep 4
-      - run: python tests/diag.py
-        env: {PYTHONIOENCODING: "utf-8"}
+      - run: python tests/windows_monitors.py
