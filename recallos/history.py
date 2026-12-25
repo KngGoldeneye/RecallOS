@@ -29,9 +29,9 @@ _BROWSERS = {
     "gecko": ("firefox", []),
 }
 _SUFFIX = re.compile(
-    r"( and \d+ more pages?)?( [-–—] [^-–—]+)?? [-–—] "
+    r"( and \d+ more pages?)?( [-–—] [^-–—]+)??\s?[-–—:]\s[\u200f\u201e]?"
     r"(Google Chrome(?: for Testing)?|Chromium|Brave|Vivaldi|Microsoft\W*Edge"
-    r"|Mozilla Firefox|Firefox)$")
+    r"|Mozilla Firefox|Firefox)[\u200f\u201c]?$")
 _URL = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:/[^\s|<>\"]*)?", re.I)
 
 
@@ -55,7 +55,7 @@ def page_titles(window_title: str) -> list[str]:
     match = _SUFFIX.search(window_title)
     if not match:
         return []
-    full = window_title[: match.start(3)].rstrip(" -–—")
+    full = window_title[: match.start(3)].rstrip(" -–—:\u200f\u201e")
     return list(dict.fromkeys([full, window_title[: match.start()]]))
 
 

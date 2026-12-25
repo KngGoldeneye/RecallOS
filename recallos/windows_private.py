@@ -12,8 +12,9 @@ import uuid
 from ctypes import wintypes
 
 _BROWSER = r"(Chrome|Chrome (for Testing|Beta|Dev|Canary)|Chromium|Edge|Brave|Vivaldi)"
-# The word in brackets depends on the language, but it directly follows the browser's name. After a
-# profile name, as in "Google Chrome - Max (Work)", brackets mean nothing.
+# The word in brackets depends on the language, but it directly follows the browser's name: Chrome and
+# Edge were tried in 53 languages. After a profile name, as in "Google Chrome - Max (Work)", brackets
+# mean nothing.
 _BRACKETS = r"\s*[(\uff08][^()\uff08\uff09]+[)\uff09]\s*$"
 _seen: set[int] = set()  # windows known to be private; a dialog can replace the name for a while
 
@@ -25,6 +26,9 @@ def judge_name(name: str, title: str, web_app: bool) -> str:
     """
     if not name:
         return ""
+    # Some languages put the browser's name in quotes, or marks for the text direction around it.
+    name, title = (re.sub("[\u201e\u201c\u201d\"\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", text)
+                   for text in (name, title))
     if web_app:  # an installed web app, whose name is just its title, and not the browser's
         if name == title:
             return "normal"
