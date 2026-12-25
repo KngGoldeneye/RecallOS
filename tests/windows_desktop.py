@@ -22,6 +22,9 @@ PAGES = {
 }
 root = Path(tempfile.mkdtemp()).resolve()
 os.environ["RECALLOS_HOME"] = str(root / "home")
+# RECALLOS_EXE: check the packaged program instead of the Python package.
+RECALLOS = [os.environ["RECALLOS_EXE"]] if os.environ.get("RECALLOS_EXE") else [
+    sys.executable, "-m", "recallos"]
 failures = []
 
 
@@ -34,7 +37,7 @@ def check(name, ok, detail=""):
 
 
 def recallos(*args):
-    done = subprocess.run([sys.executable, "-m", "recallos", *args], capture_output=True,
+    done = subprocess.run([*RECALLOS, *args], capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=60)
     print(f"$ recallos {' '.join(args)}\n{done.stdout}{done.stderr}", flush=True)
     return done

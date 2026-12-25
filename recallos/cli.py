@@ -9,7 +9,7 @@ import sys
 import time
 from datetime import datetime
 
-from . import autostart, config, daemon, ocr, opener, rag, timeparse
+from . import __version__, autostart, config, daemon, launch, ocr, opener, rag, timeparse
 from .db import Store
 from .ollama import Ollama, OllamaError
 from .search import search
@@ -76,7 +76,7 @@ def cmd_start(cfg, args):
     options = {"creationflags": 0x08000000 | 0x00000200} if sys.platform == "win32" \
         else {"start_new_session": True}
     with open(out_path, "w") as out:
-        process = subprocess.Popen([sys.executable, "-m", "recallos", "run"], stdout=out,
+        process = subprocess.Popen(launch.command("run"), stdout=out,
                                    stderr=out, stdin=subprocess.DEVNULL, **options)
     for _ in range(100):
         time.sleep(0.1)
@@ -259,6 +259,7 @@ def cmd_reindex(cfg, args):
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="recallos", description=
                                 "Search everything you have seen on your screen, locally.")
+    p.add_argument("--version", action="version", version=f"RecallOS {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     def add(name, func, text):
@@ -299,17 +300,43 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def welcome(cfg):
+    """For a double-click on the packaged program, which would else close at once."""
+    def yes(question: str) -> bool:
+        return input(f"{question} [y/N] ").strip().lower() == "y"
+
+    print(f"RecallOS {__version__}\n\nRecords your screen and makes it searchable. Everything stays"
+          f" on this computer, in\n{cfg.home}\n")
+    if daemon.is_running(cfg.home):
+        cmd_status(cfg, None)
+        if yes("\nStop recording?"):
+            cmd_stop(cfg, None)
+    elif cmd_doctor(cfg, None) == 0 and yes("\nStart recording now?"):
+        if cmd_start(cfg, None) == 0 and autostart.state() != "on" and yes(
+                "Also start each time you sign in to Windows?"):
+            autostart.enable()
+            print("Done.")
+    print("\nTo search, open a terminal in this folder. For example:\n"
+          "  .\\recallos search invoice last week\n"
+          '  .\\recallos ask "Which hotel did I look at yesterday?"\n'
+          "  .\\recallos --help")
+    input("\nPress Enter to close this window.")
+
+
 def main(argv=None) -> int:
     os.umask(0o077)  # everything written is private to this user
     for stream in (sys.stdout, sys.stderr):
         # Screens hold any character, but a redirected Windows console may not.
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
-    args = parser().parse_args(argv)
+    args = None if argv is None and len(sys.argv) == 1 and launch.double_clicked() \
+        else parser().parse_args(argv)
     try:
+        if args is None:
+            return welcome(config.load()) or 0
         return args.func(config.load(), args) or 0
     except (OllamaError, ValueError, RuntimeError, sqlite3.Error) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         return 130
