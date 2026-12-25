@@ -7,6 +7,7 @@ on:
       - recallos/context.py
       - recallos/daemon.py
       - recallos/history.py
+      - recallos/windows_private.py
       - recallos/ocr.py
       - recallos/ollama.py
       - recallos/rag.py

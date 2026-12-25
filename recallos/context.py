@@ -6,7 +6,7 @@ import shutil
 import struct
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -187,7 +187,12 @@ def _describe_window(window, with_file: bool) -> Context:
         kernel32.CloseHandle(handle)
     if with_file:
         file_path = _path_in_title(title) or file_path or _recent_file(title)
-    return Context(Path(app_path).name, title, file_path=file_path, app_path=app_path)
+    app = Path(app_path).name
+    private = False
+    if history.is_browser(app):
+        from . import windows_private
+        private = windows_private.is_private(window)
+    return Context(app, title, file_path=file_path, app_path=app_path, private=private)
 
 
 def _main_window(window):
@@ -201,7 +206,14 @@ def _main_window(window):
 
 def _windows() -> Context:
     window = _main_window(_win32()[0].GetForegroundWindow())
-    return _describe_window(window, with_file=True) if window else Context()
+    if not window:
+        return Context()
+    ctx = _describe_window(window, with_file=True)
+    if history.is_browser(ctx.app) and not ctx.private:
+        from . import windows_private
+        if windows_private.is_unclear(window, ctx.title, history.hides_private(ctx.app)):
+            return replace(ctx, private=True)  # only until the next look, seconds later
+    return ctx
 
 
 def use_real_pixels():
@@ -302,6 +314,8 @@ def _hide_in_background(ctx: Context, cfg) -> bool:
         return False  # system surfaces without a name
     # A background browser window cannot be checked against the history afterwards, as only the
     # active window is recorded. It is captured when it becomes the active one.
+    if history.is_browser(ctx.app) and not ctx.title:
+        return True  # just opened: it may turn out to be private
     return excluded(ctx, cfg) or (
         history.hides_private(ctx.app) and not cfg.keep_unverified_pages)
 

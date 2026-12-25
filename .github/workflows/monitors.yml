@@ -9,6 +9,7 @@ on:
       - recallos/daemon.py
       - recallos/history.py
       - recallos/ocr.py
+      - recallos/windows_private.py
       - tests/windows_monitors.py
       - tests/windows_hotplug.py
       - tests/windows_tools.py

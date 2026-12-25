@@ -188,7 +188,7 @@ PAGES = {}  # name -> HTML, filled in by the check
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        page = PAGES.get(self.path.strip("/"), "")
+        page = PAGES.get(self.path.strip("/").split("?")[0], "")
         self.send_response(200 if page else 404)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -218,6 +218,19 @@ def dark_share(image, box, holes=()):
     return sum(grey.histogram()[:24]) / (grey.width * grey.height)
 
 
+KEYS = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "esc": 0x1B}
+
+
+def press(*keys, pause=2.5):
+    """Press keys together, as in press("ctrl", "s"), and wait for what they open."""
+    codes = [KEYS.get(k) or ord(k.upper()) for k in keys]
+    for code in codes:
+        user32.keybd_event(code, 0, 0, 0)
+    for code in reversed(codes):
+        user32.keybd_event(code, 0, 2, 0)
+    time.sleep(pause)
+
+
 def captures():
     with closing(sqlite3.connect(home / "recall.db")) as con:
         con.row_factory = sqlite3.Row
@@ -225,5 +238,5 @@ def captures():
 
 
 def close_programs():
-    for name in ("chrome", "msedge", "notepad"):
+    for name in ("chrome", "msedge", "firefox", "notepad"):
         subprocess.run(["taskkill", "/F", "/IM", f"{name}.exe"], capture_output=True)

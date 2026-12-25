@@ -7,7 +7,19 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from recallos import cli, config, context, daemon, history, ocr, opener, rag, search, timeparse
+from recallos import (
+    cli,
+    config,
+    context,
+    daemon,
+    history,
+    ocr,
+    opener,
+    rag,
+    search,
+    timeparse,
+    windows_private,
+)
 from recallos.context import Context
 from recallos.db import Store
 from recallos.ollama import OllamaError
@@ -282,6 +294,7 @@ def test_black_out_private_windows_around_the_active_one():
     ("firefox.exe", "Page \u2014 Mozilla Firefox Private Browsing", True),
     ("firefox.exe", "Page \u2014 Mozilla Firefox", False),
     ("1Password.exe", "", True),
+    ("firefox.exe", "", True),
     ("notepad.exe", "a.txt - Notepad", False),
 ])
 def test_background_windows_to_hide(cfg, app, title, hide):
@@ -431,6 +444,28 @@ def test_link_target_ignores_garbage():
     assert context.link_target(b"\xff" * 100) == ""
 
 
+@pytest.mark.parametrize("name, private", [
+    ("Page - Google Chrome (Incognito)", True),
+    ("Page - Microsoft Edge (InPrivate)", True),
+    ("Seite - Google Chrome (Inkognito)", True),
+    ("Google Chrome\uff08\u30b7\u30fc\u30af\u30ec\u30c3\u30c8\uff09", True),
+    ("Page - Google Chrome", False),
+    ("What is (incognito) mode? - Google Chrome", False),
+    ("Google Chrome (guide) - Google Chrome", False),
+    ("Page - Google Chrome - Max (Work)", False),
+    ("", False),
+])
+def test_private_name(name, private):
+    assert windows_private.name_is_private(name) is private
+
+
+def test_unclear_name():
+    assert windows_private.name_is_unclear("127.0.0.1:8123 says")
+    assert not windows_private.name_is_unclear("Page - Google Chrome")
+    assert not windows_private.name_is_unclear("")  # not told: the history check remains
+    assert windows_private.is_unclear(0, "", False)
+
+
 # --- URLs ---
 
 def test_history_lookup(tmp_path, monkeypatch):
@@ -485,6 +520,22 @@ def test_answer_ignores_unknown_sources(store, cfg, monkeypatch):
     assert (text, [h.id for h in sources]) == ("Yes", [b, a])
     reply["found"] = False
     assert rag.answer(cfg, "q", hits)[1] == []
+
+
+def test_wrongly_cited_source_is_replaced(store, cfg):
+    cfg.ollama_url = "http://127.0.0.1:9"
+    trip = add(store, "Booking for Lisbon at 09:35 from Gate B12, seat 21A", title="Booking")
+    food = add(store, "Booking tab. Risotto from rice and mushrooms", title="Risotto")
+    hits = search.search(cfg, store, "booking").hits
+    by_id = {h.id: h for h in hits}
+
+    def ids(text, *cited):
+        return [h.id for h in rag.supporting(text, [by_id[i] for i in cited], hits)]
+
+    assert ids("You leave for Lisbon at 09:35 from Gate B12, seat 21A.", food) == [trip]
+    assert ids("You leave for Lisbon at 09:35.", food, trip) == [trip]
+    assert ids("Risotto with mushrooms, before Lisbon in seat 21A", trip, food) == [trip, food]
+    assert ids("Yes, twice.", food) == [food]  # nothing to go by
 
 
 # --- settings and command line ---

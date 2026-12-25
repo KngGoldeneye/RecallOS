@@ -26,3 +26,12 @@ jobs:
         with: {python-version: "3.13"}
       - run: pip install .
       - run: python tests/windows_desktop.py
+  windows-private:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: pip install .
+      - run: python tests/windows_private_windows.py
