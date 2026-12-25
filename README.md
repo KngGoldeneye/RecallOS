@@ -71,7 +71,8 @@ recallos doctor                 # says what is missing
 Grant all three: they provide the picture, the active window and the browser's URL.
 
 **Status:** every push is tested on a real Windows desktop with Chrome, Edge and Notepad
-(`tests/windows_desktop.py`). Changes to the parts that use models are also tested there with a real
+(`tests/windows_desktop.py`), and changes to capture also with three monitors at different scaling
+(`tests/windows_monitors.py`). Changes to the parts that use models are also tested there with a real
 Ollama (`tests/windows_ollama.py`). Linux/X11 was tested end to end with Chrome and
 Ollama. The macOS part is written but has not been run yet. Wayland is not supported, because it does
 not allow background screenshots.
@@ -94,11 +95,14 @@ Ollama is back.
 
 ## How it works
 
-1. **Capture** (`daemon.py`): looks at the screen every 3 seconds and saves it only if it changed.
+1. **Capture** (`daemon.py`): looks at all monitors every 3 seconds and saves them only if something
+   changed.
 2. **Context** (`context.py`, `history.py`): records the app, window title, file and URL. On macOS
    the browser gives the URL; elsewhere it is looked up in the browser's local history. On Windows,
    a file's path comes from the program's command line or the list of recently opened files.
-3. **Read** (`ocr.py`): Tesseract, Apple Vision or Windows OCR. A vision model describes screens with
+3. **Read** (`ocr.py`): Tesseract, Apple Vision or Windows OCR. On Windows the active window is
+   read by itself, then the rest of each monitor at its own display scaling. Text in a background
+   window that lies on top of another one can be misread. A vision model describes windows with
    little text.
 4. **Index** (`db.py`): one SQLite file with a keyword index (FTS5) and vectors (sqlite-vec).
 5. **Search** (`search.py`, `timeparse.py`): time filter, then keyword and vector results merged.

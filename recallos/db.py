@@ -1,5 +1,6 @@
 """SQLite storage: captures, full-text index (FTS5) and vector index (sqlite-vec)."""
 
+import json
 import re
 import sqlite3
 import time
@@ -23,7 +24,10 @@ CREATE TABLE IF NOT EXISTS captures (
     text TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
     stage INTEGER NOT NULL DEFAULT 0,      -- 0 captured, 1 text read, 2 embedded
-    vision_done INTEGER NOT NULL DEFAULT 0
+    vision_done INTEGER NOT NULL DEFAULT 0,
+    areas TEXT NOT NULL DEFAULT '',        -- parts of the screenshot, as JSON; see daemon.parts
+    front_known INTEGER NOT NULL DEFAULT 0,  -- 1 if the first part is the active window
+    front_chars INTEGER NOT NULL DEFAULT 0   -- length of the text in the first part
 );
 CREATE INDEX IF NOT EXISTS captures_ts ON captures(ts);
 CREATE INDEX IF NOT EXISTS captures_stage ON captures(stage);
@@ -52,6 +56,13 @@ class Store:
         self.con.execute("PRAGMA foreign_keys = ON")
         self.con.execute("PRAGMA secure_delete = ON")  # overwrite deleted text
         self.con.executescript(SCHEMA)
+        with self.tx():  # databases from before these columns existed
+            have = {r["name"] for r in self.con.execute("PRAGMA table_info(captures)")}
+            for name, kind in (("areas", "TEXT NOT NULL DEFAULT ''"),
+                               ("front_known", "INTEGER NOT NULL DEFAULT 0"),
+                               ("front_chars", "INTEGER NOT NULL DEFAULT 0")):
+                if name not in have:
+                    self.con.execute(f"ALTER TABLE captures ADD COLUMN {name} {kind}")
         self.con.execute("INSERT INTO fts(fts, rank) VALUES ('secure-delete', 1)")
         self.has_vec = False
         try:
@@ -84,22 +95,24 @@ class Store:
         self.con.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, str(value)))
 
     # --- writing ---
-    def add_capture(self, ts: float, shot: str, ctx) -> int:
+    def add_capture(self, ts: float, shot: str, ctx, areas=(), front_known=False) -> int:
         return self.con.execute(
             "INSERT INTO captures(ts, last_ts, app, title, url, url_source, file_path, app_path,"
-            " shot) VALUES (?,?,?,?,?,?,?,?,?)",
+            " shot, areas, front_known) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (ts, ts, ctx.app, ctx.title, ctx.url, ctx.url_source, ctx.file_path, ctx.app_path,
-             shot),
+             shot, json.dumps(list(areas)), int(front_known)),
         ).lastrowid
 
     def touch(self, capture_id: int, ts: float):
         self.con.execute("UPDATE captures SET last_ts = ? WHERE id = ?", (ts, capture_id))
 
-    def set_text(self, capture_id: int, text: str, url: str, url_source: str):
+    def set_text(self, capture_id: int, text: str, url: str, url_source: str,
+                 front_chars: int = 0):
         with self.tx():
             self.con.execute(
-                "UPDATE captures SET text = ?, url = ?, url_source = ?, stage = 1 WHERE id = ?",
-                (text, url, url_source, capture_id),
+                "UPDATE captures SET text = ?, url = ?, url_source = ?, front_chars = ?, stage = 1"
+                " WHERE id = ?",
+                (text, url, url_source, front_chars, capture_id),
             )
             self._index(capture_id)
 
