@@ -108,9 +108,6 @@ print("after unplugging:", frame("Trip details"), frame("Surprise gift"), flush=
 subprocess.Popen([*chrome, url + "after"])
 move("After unplugging", 30, 30, 700, 500)
 time.sleep(8)
-dump("after opened")
-time.sleep(14)
-dump("14 s later")
 places = frame("Surprise gift"), frame("After unplugging")
 print("private and active:", places)
 
@@ -121,6 +118,7 @@ subprocess.Popen([*chrome, url + "again"])
 move("Plugged in again", -3600, 100, 1800, 1200)
 time.sleep(9)
 
+dump("before loose cable")
 # --- a loose cable ---
 for _ in range(3):
     plug(False)
