@@ -238,6 +238,11 @@ document = root / "shopping-list.txt"
 document.write_text("Buy oranges and cinnamon")
 subprocess.Popen([*edge, "--inprivate", url + "secret"])
 move("Surprise gift", 700, 300, 1300, 700)  # half on the main monitor, half on the scaled one
+other = root / "travel-plan.txt"
+other.write_text("Night train to Vienna")
+subprocess.Popen(["notepad.exe", str(other)])
+move("travel-plan", -700, 200, 500, 300)
+# On top of the console window of the CI machine, which is full of text.
 subprocess.Popen(["notepad.exe", str(document)])
 move("shopping-list", 20, 40, 560, 300)
 
@@ -295,9 +300,9 @@ for label, title, places, codes in (
     check(f"{label}: codes are read", codes in text, text)
     check(f"{label}: small text is read",
           "Invoice 10471 from Marlow Printing, due Thursday" in text, text)
-    check(f"{label}: other monitors are read", "Buy oranges and cinnamon" in text, text)
-    check(f"{label}: active monitor comes first",
-          text.find(codes) < text.find("cinnamon"), text)
+    check(f"{label}: other windows are read", "Night train to Vienna" in text, text)
+    check(f"{label}: active window comes first",
+          text.find(codes) < text.find("Night train"), text)
     path = home / "shots" / mine[-1]["shot"]
     with Image.open(path) as image:
         print("screenshot", image.size, path.stat().st_size // 1000, "kB")
@@ -308,6 +313,10 @@ for label, title, places, codes in (
         check(f"{label}: private window is black to its edges", dark > 0.999, dark)
         check(f"{label}: active window is not black", dark_share(image, active) < 0.5,
               dark_share(image, active))
+first_row = " ".join(rows[0]["text"].split())
+check("active window is read although it overlaps another",
+      rows[0]["title"].startswith("shopping-list") and "Buy oranges and cinnamon" in first_row,
+      first_row)
 check("no private text anywhere", not any(
     "zanzibar" in r["text"].lower() or "Surprise" in r["title"] for r in rows), rows)
 sys.exit(1 if failures else 0)

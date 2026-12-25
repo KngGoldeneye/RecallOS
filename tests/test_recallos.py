@@ -183,30 +183,33 @@ def test_small_change_on_one_of_several_monitors(cfg, store, screen):
     assert c.tick()
 
 
-def test_active_monitor_comes_first():
+def test_active_window_gets_the_scaling_of_its_monitor():
     left, right = (0, 0, 100, 100, 1.0), (100, 0, 300, 150, 1.5)
-    shot = daemon.Shot(None, (-100, 0), [left, right])
-    assert daemon.active_first(shot, (-20, 10, 150, 90)) and shot.areas == [right, left]
-    assert daemon.active_first(shot, (-90, 10, 5, 90)) and shot.areas == [left, right]
-    assert not daemon.active_first(shot, None)
+    shot = daemon.Shot(Image.new("RGB", (300, 150)), (-100, 0), [left, right])
+    assert daemon.front_area(shot, (-20, 10, 150, 90)) == (80, 10, 250, 90, 1.5)
+    assert daemon.front_area(shot, (-120, -10, 5, 90)) == (0, 0, 105, 90, 1.0)  # partly outside
+    assert daemon.front_area(shot, (900, 0, 950, 50)) is None
+    assert daemon.front_area(shot, None) is None
 
 
-def test_monitors_are_read_one_by_one(cfg, store, monkeypatch):
+def test_window_and_monitors_are_read_one_by_one(cfg, store, monkeypatch):
     image = Image.new("RGB", (300, 100))
     image.paste((255, 255, 255), (100, 0, 300, 100))
     image.save(cfg.shots / "a.png")
     cid = store.add_capture(1.0, "a.png", Context(app="x", title="t"),
-                            [(100, 0, 300, 100, 1.5), (0, 0, 100, 100, 1.0)], True)
+                            [(100, 0, 200, 100, 1.5), (100, 0, 300, 100, 1.5),
+                             (0, 0, 100, 100, 1.0)], True)
     seen = []
     monkeypatch.setattr(daemon.ocr, "read", lambda im, engine, language, scale:
                         seen.append((im.size, im.getpixel((5, 5))[0], scale)) or f"at {scale}")
     daemon.Indexer(cfg, store).step()
-    assert seen == [((200, 100), 255, 1.5), ((100, 100), 0, 1.0)]
+    # The window itself, its monitor with the window painted over, and the other monitor.
+    assert seen == [((100, 100), 255, 1.5), ((200, 100), 128, 1.5), ((100, 100), 0, 1.0)]
     row = store.get(cid)
-    assert (row["text"], row["front_chars"]) == ("at 1.5\nat 1.0", 6)
+    assert (row["text"], row["front_chars"]) == ("at 1.5\nat 1.5\nat 1.0", 6)
 
 
-def test_picture_beside_a_full_monitor_is_described(cfg, store, monkeypatch):
+def test_picture_beside_a_full_window_is_described(cfg, store, monkeypatch):
     for front_known in (True, False):
         name = f"{front_known}.png"
         Image.new("RGB", (20, 10)).save(cfg.shots / name)

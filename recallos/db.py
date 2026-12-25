@@ -25,9 +25,9 @@ CREATE TABLE IF NOT EXISTS captures (
     description TEXT NOT NULL DEFAULT '',
     stage INTEGER NOT NULL DEFAULT 0,      -- 0 captured, 1 text read, 2 embedded
     vision_done INTEGER NOT NULL DEFAULT 0,
-    areas TEXT NOT NULL DEFAULT '',        -- monitors in the screenshot, as JSON; see daemon.Shot
-    front_known INTEGER NOT NULL DEFAULT 0,  -- 1 if the first monitor has the active window
-    front_chars INTEGER NOT NULL DEFAULT 0   -- length of the text on the first monitor
+    areas TEXT NOT NULL DEFAULT '',        -- parts of the screenshot, as JSON; see daemon.parts
+    front_known INTEGER NOT NULL DEFAULT 0,  -- 1 if the first part is the active window
+    front_chars INTEGER NOT NULL DEFAULT 0   -- length of the text in the first part
 );
 CREATE INDEX IF NOT EXISTS captures_ts ON captures(ts);
 CREATE INDEX IF NOT EXISTS captures_stage ON captures(stage);

@@ -21,8 +21,8 @@ log = logging.getLogger("recallos")
 
 GAP = 120           # a pause this long (sleep, exclusion, stop) always starts a new capture
 HISTORY_DELAY = 20  # browsers write their history to disk every ~10 seconds
-SPARSE_TEXT = 400   # characters; below this, "auto" asks the vision model. Tabs, menus and the
-                    # taskbar alone are 200 to 300.
+SPARSE_TEXT = 400   # characters; below this, "auto" asks the vision model. Tabs, menus and a
+                    # taskbar alone can be 200 to 300.
 
 
 # --- control files, shared with the command line ---
@@ -104,19 +104,21 @@ def grab() -> Shot:
                 areas or [(0, 0, *image.size, 1.0 if image.width <= 2000 else 2.0)])
 
 
-def active_first(shot: Shot, frame) -> bool:
-    """Put the monitor with the active window first. False if it is not known."""
+def front_area(shot: Shot, frame) -> tuple | None:
+    """The active window as an area of the picture, with the scaling of the monitor it is on."""
     if frame is None:
-        return False
+        return None
     x, y = shot.origin
+    box = (max(frame[0] - x, 0), max(frame[1] - y, 0),
+           min(frame[2] - x, shot.image.width), min(frame[3] - y, shot.image.height))
+    if box[0] >= box[2] or box[1] >= box[3]:
+        return None
 
     def overlap(area) -> int:
-        width = min(area[2], frame[2] - x) - max(area[0], frame[0] - x)
-        height = min(area[3], frame[3] - y) - max(area[1], frame[1] - y)
-        return max(width, 0) * max(height, 0)
+        return (max(min(area[2], box[2]) - max(area[0], box[0]), 0)
+                * max(min(area[3], box[3]) - max(area[1], box[1]), 0))
 
-    shot.areas.sort(key=overlap, reverse=True)
-    return True
+    return (*box, max(shot.areas, key=overlap)[4])
 
 
 def black_out(image: Image.Image, origin: tuple[int, int], steps) -> Image.Image:
@@ -168,7 +170,7 @@ class Capturer:
             return None
         if context.hidden_areas(self.cfg) != hidden:
             return None  # a private window appeared or moved meanwhile
-        front_known = active_first(shot, frame)
+        front = front_area(shot, frame)
         image = black_out(shot.image, shot.origin, hidden)
 
         now = time.time()
@@ -187,14 +189,14 @@ class Capturer:
         name = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{time.time_ns() % 10**9:09}"
         path = self.cfg.shots / f"{name}.webp"
         # Very wide multi-monitor desktops can exceed WebP's size limit.
-        areas = shot.areas
+        areas = [front, *shot.areas] if front else shot.areas
         if max(image.size) > 16383:
             width = image.width
             image.thumbnail((16383, 16383))
             areas = [tuple(v * image.width / width for v in a) for a in areas]
         image.save(path, "WEBP", quality=80, method=2)
         path.chmod(0o600)
-        self.last_id = self.store.add_capture(now, path.name, ctx, areas, front_known)
+        self.last_id = self.store.add_capture(now, path.name, ctx, areas, front is not None)
         self.last_thumbs, self.last_window, self.last_ts = thumbs, window, now
         return self.last_id
 
@@ -218,12 +220,20 @@ def chunk(text: str, size: int = 1000, overlap: int = 150) -> list[str]:
 
 
 def parts(image: Image.Image, row):
-    """The monitors in a saved screenshot, the active one first, each with its scaling."""
+    """The areas of a saved screenshot to read one by one, each with its scaling.
+
+    The active window comes first, if it is known, then the monitors without it. In one piece, OCR
+    mixes up the lines of windows that overlap, and of monitors with different scaling.
+    """
     areas = json.loads(row["areas"] or "[]")
     if not areas:  # saved by an older version
         areas = [(0, 0, *image.size, 1.0 if image.width <= 2000 else 2.0)]
-    for *box, scale in areas:
-        yield image.crop([round(v) for v in box]), scale
+    for number, (*box, scale) in enumerate(areas):
+        box = [round(v) for v in box]
+        yield image.crop(box), scale
+        if number == 0 and row["front_known"]:
+            image = image.copy()
+            image.paste((128, 128, 128), box)
 
 
 class Indexer:
@@ -272,8 +282,7 @@ class Indexer:
                 return True
             try:
                 with Image.open(self.cfg.shots / row["shot"]) as image:
-                    # One monitor at a time: each has its own text size, and lines must not run
-                    # on from one to the next.
+                    image = image.convert("RGB")
                     texts = [ocr.read(part, self.cfg.ocr, self.cfg.ocr_language, scale)
                              for part, scale in parts(image, row)]
             except (OSError, UnidentifiedImageError, ocr.OcrError) as e:
@@ -331,7 +340,7 @@ class Indexer:
 
     def _describe(self, row):
         with Image.open(self.cfg.shots / row["shot"]) as image:
-            image = next(parts(image, row))[0].convert("RGB")  # the active monitor
+            image = next(parts(image, row))[0].convert("RGB")  # the active window
             image.thumbnail((1280, 1280))
             description = self.ollama.describe(self.cfg.vision_model, ocr.png_bytes(image))
         self.store.set_description(row["id"], description)
