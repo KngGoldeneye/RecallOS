@@ -72,7 +72,8 @@ Grant all three: they provide the picture, the active window and the browser's U
 
 **Status:** every push is tested on a real Windows desktop with Chrome, Edge and Notepad
 (`tests/windows_desktop.py`), and changes to capture also with three monitors at different scaling
-(`tests/windows_monitors.py`). Changes to the parts that use models are also tested there with a real
+(`tests/windows_monitors.py`), and with a 4K monitor that is unplugged and plugged in while recording
+(`tests/windows_hotplug.py`). Changes to the parts that use models are also tested there with a real
 Ollama (`tests/windows_ollama.py`). Linux/X11 was tested end to end with Chrome and
 Ollama. The macOS part is written but has not been run yet. Wayland is not supported, because it does
 not allow background screenshots.
@@ -101,8 +102,9 @@ Ollama is back.
    the browser gives the URL; elsewhere it is looked up in the browser's local history. On Windows,
    a file's path comes from the program's command line or the list of recently opened files.
 3. **Read** (`ocr.py`): Tesseract, Apple Vision or Windows OCR. On Windows the active window is
-   read by itself, then the rest of each monitor at its own display scaling. Text in a background
-   window that lies on top of another one can be misread. A vision model describes windows with
+   read by itself, then the rest of each monitor at its own display scaling; what did not change is not
+   read again. Text in a background
+   window that lies on top of another one, or right beside a pop-up, can be misread. A vision model describes windows with
    little text.
 4. **Index** (`db.py`): one SQLite file with a keyword index (FTS5) and vectors (sqlite-vec).
 5. **Search** (`search.py`, `timeparse.py`): time filter, then keyword and vector results merged.

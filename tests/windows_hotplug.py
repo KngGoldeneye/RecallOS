@@ -44,7 +44,9 @@ DENSE = "".join(f"<p>{' '.join(WORDS[(i * 5 + j) % len(WORDS)] for j in range(40
 PAGES.update({
     "dense": "<title>Dense page</title><body style='font:13px Segoe UI;columns:4'>"
              "<p>Leave from Gate B12, seat 21A.</p>" + DENSE,
-    "trip": "<title>Trip details</title><h2>Trip</h2><p>Leave from Gate B12, seat 21A.</p>",
+    "trip": "<title>Trip details</title><h2>Trip</h2>"
+            # below Chrome's bubble
+            "<p style='margin-top:260px'>Leave from Gate B12, seat 21A.</p>",
     "after": "<title>After unplugging</title><h2>Alone</h2><p>Locker 4F opens with 7731.</p>",
     "again": "<title>Plugged in again</title><h2>Back</h2><p>Train R47 leaves at 18:52.</p>",
     "secret": "<title>Surprise gift</title>" + "<h1>zanzibar zanzibar zanzibar</h1>" * 12,
