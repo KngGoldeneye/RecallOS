@@ -248,7 +248,7 @@ move("shopping-list", 20, 40, 560, 300)
 
 check("starts", recallos("start").returncode == 0)
 subprocess.Popen([*chrome, url + "trip"])
-move("Trip details", -1800, -100, 1000, 700)
+move("Trip details", -1800, -100, 900, 700)
 time.sleep(8)
 first = {"private": frame("Surprise gift"), "active": frame("Trip details"),
          "origin": (user32.GetSystemMetrics(76), user32.GetSystemMetrics(77))}
