@@ -28,7 +28,7 @@ jobs:
       - run: python tests/windows_desktop.py
   windows-private:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

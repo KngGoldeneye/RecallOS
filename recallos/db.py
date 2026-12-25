@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS captures (
     vision_done INTEGER NOT NULL DEFAULT 0,
     areas TEXT NOT NULL DEFAULT '',        -- parts of the screenshot, as JSON; see daemon.parts
     front_known INTEGER NOT NULL DEFAULT 0,  -- 1 if the first part is the active window
-    front_chars INTEGER NOT NULL DEFAULT 0   -- length of the text in the first part
+    front_chars INTEGER NOT NULL DEFAULT 0,  -- length of the text in the first part
+    verified INTEGER NOT NULL DEFAULT 0    -- 1 if the browser said that it is not private
 );
 CREATE INDEX IF NOT EXISTS captures_ts ON captures(ts);
 CREATE INDEX IF NOT EXISTS captures_stage ON captures(stage);
@@ -60,7 +61,8 @@ class Store:
             have = {r["name"] for r in self.con.execute("PRAGMA table_info(captures)")}
             for name, kind in (("areas", "TEXT NOT NULL DEFAULT ''"),
                                ("front_known", "INTEGER NOT NULL DEFAULT 0"),
-                               ("front_chars", "INTEGER NOT NULL DEFAULT 0")):
+                               ("front_chars", "INTEGER NOT NULL DEFAULT 0"),
+                               ("verified", "INTEGER NOT NULL DEFAULT 0")):
                 if name not in have:
                     self.con.execute(f"ALTER TABLE captures ADD COLUMN {name} {kind}")
         self.con.execute("INSERT INTO fts(fts, rank) VALUES ('secure-delete', 1)")
@@ -98,13 +100,17 @@ class Store:
     def add_capture(self, ts: float, shot: str, ctx, areas=(), front_known=False) -> int:
         return self.con.execute(
             "INSERT INTO captures(ts, last_ts, app, title, url, url_source, file_path, app_path,"
-            " shot, areas, front_known) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            " shot, areas, front_known, verified) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (ts, ts, ctx.app, ctx.title, ctx.url, ctx.url_source, ctx.file_path, ctx.app_path,
-             shot, json.dumps(list(areas)), int(front_known)),
+             shot, json.dumps(list(areas)), int(front_known), int(ctx.normal)),
         ).lastrowid
 
     def touch(self, capture_id: int, ts: float):
         self.con.execute("UPDATE captures SET last_ts = ? WHERE id = ?", (ts, capture_id))
+
+    def set_url(self, capture_id: int, url: str, url_source: str):
+        self.con.execute("UPDATE captures SET url = ?, url_source = ? WHERE id = ?",
+                         (url, url_source, capture_id))
 
     def set_text(self, capture_id: int, text: str, url: str, url_source: str,
                  front_chars: int = 0):
@@ -187,19 +193,34 @@ class Store:
             return 0
         if not self.has_vec and self.meta("embed_model") is not None:
             raise RuntimeError("sqlite-vec cannot be loaded, so vectors cannot be deleted")
-        shots = []
-        with self.tx():
-            self._drop_chunks(ids)
-            for cid in ids:
-                row = self.con.execute("SELECT shot FROM captures WHERE id = ?", (cid,)).fetchone()
-                if row:
-                    shots.append(row[0])
-                    self.con.execute("DELETE FROM fts WHERE rowid = ?", (cid,))
-                    self.con.execute("DELETE FROM captures WHERE id = ?", (cid,))
-        for shot in shots:
-            self._remove_shot(self.shots / shot)
+        count = 0
+        for start in range(0, len(ids), 100):  # in small steps, so that recording can go on
+            some, shots = ids[start : start + 100], []
+            with self.tx():
+                self._drop_chunks(some)
+                for cid in some:
+                    row = self.con.execute(
+                        "SELECT shot FROM captures WHERE id = ?", (cid,)).fetchone()
+                    if row:
+                        shots.append(row[0])
+                        self.con.execute("DELETE FROM fts WHERE rowid = ?", (cid,))
+                        self.con.execute("DELETE FROM captures WHERE id = ?", (cid,))
+            for shot in shots:
+                self._remove_shot(self.shots / shot)
+            count += len(shots)
         self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        return len(shots)
+        return count
+
+    def oldest_beyond(self, max_bytes: float) -> list[int]:
+        """The oldest captures, as many as must go for the screenshots to fit in max_bytes."""
+        sizes = {f.name: f.stat().st_size for f in self.shots.iterdir()}
+        excess, ids = sum(sizes.values()) - max_bytes, []
+        for cid, shot in self.con.execute("SELECT id, shot FROM captures ORDER BY last_ts"):
+            if excess <= 0:
+                break
+            excess -= sizes.get(shot, 0)
+            ids.append(cid)
+        return ids
 
     @staticmethod
     def _remove_shot(path: Path) -> bool:
@@ -241,7 +262,8 @@ class Store:
     def recent(self, limit, start=None, end=None, app=None) -> list[int]:
         where, args = self._where(start, end, app)
         return [r[0] for r in self.con.execute(
-            f"SELECT id FROM captures c WHERE {where} ORDER BY ts DESC LIMIT ?", [*args, limit])]
+            f"SELECT id FROM captures c WHERE stage > 0 AND {where} ORDER BY ts DESC LIMIT ?",
+            [*args, limit])]
 
     def keyword(self, words: list[str], limit, start=None, end=None, app=None) -> list[int]:
         terms = [t for w in words for t in re.findall(r"\w+", w)]
@@ -254,8 +276,9 @@ class Store:
             f" WHERE fts MATCH ? AND {where} ORDER BY bm25(fts, 4, 2, 3, 1) LIMIT ?",
             [match, *args, limit])]
 
-    def semantic(self, vector, limit, start=None, end=None, app=None) -> list[tuple[int, str]]:
-        """Nearest captures as (id, best matching chunk), closest first."""
+    def semantic(self, vector, limit, start=None, end=None,
+                 app=None) -> list[tuple[int, str, float]]:
+        """Nearest captures as (id, best matching chunk, distance), closest first."""
         if not self.has_vec or self.meta("embed_dim") != str(len(vector)):
             return []
         where, args = self._where(start, end, app)
@@ -263,15 +286,15 @@ class Store:
             " AND rowid IN (SELECT k.id FROM chunks k JOIN captures c ON c.id = k.capture_id"
             f" WHERE {where})")
         rows = self.con.execute(
-            "SELECT k.capture_id, k.text FROM (SELECT rowid AS rid, distance FROM vec"
+            "SELECT k.capture_id, k.text, v.distance FROM (SELECT rowid AS rid, distance FROM vec"
             f" WHERE embedding MATCH ? AND k = ?{scope}) v"
             " JOIN chunks k ON k.id = v.rid ORDER BY v.distance",
             [sqlite_vec.serialize_float32(vector), min(limit * 4, 4000), *args],
         )
-        best: dict[int, str] = {}
-        for cid, text in rows:
-            best.setdefault(cid, text)
-        return list(best.items())[:limit]
+        best: dict[int, tuple] = {}
+        for row in rows:
+            best.setdefault(row[0], tuple(row))
+        return list(best.values())[:limit]
 
     def stats(self) -> dict:
         row = self.con.execute(

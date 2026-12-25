@@ -152,15 +152,20 @@ def cmd_resume(cfg, args):
           "The pause is over, but RecallOS is not running: use `recallos start`.")
 
 
+def _clean(text: str) -> str:
+    """Without control characters: a web page chooses its title, and could upset the terminal."""
+    return "".join(c if c.isprintable() or c == "\n" else " " for c in text)
+
+
 def _print_hits(hits, excerpt=True):
     for h in hits:
-        print(f"[{h.id}] {h.when}  {h.app}  {h.title}")
+        print(_clean(f"[{h.id}] {h.when}  {h.app}  {h.title}"))
         if h.url:
-            print(f"     {h.url}" + ("  (read by OCR)" if h.url_source == "ocr" else ""))
+            print(_clean(f"     {h.url}") + ("  (read by OCR)" if h.url_source == "ocr" else ""))
         if h.file_path:
-            print(f"     {h.file_path}")
+            print(_clean(f"     {h.file_path}"))
         if excerpt:
-            print(f"     {' '.join(h.excerpt.split())[:160]}")
+            print(_clean(f"     {' '.join(h.excerpt.split())[:160]}"))
 
 
 def _find(cfg, args, limit):
@@ -194,13 +199,15 @@ def cmd_ask(cfg, args):
     if not hits:
         print("Nothing found.")
         return 1
+    if sys.stderr and sys.stderr.isatty():
+        print("Thinking... (this can take a minute without a graphics card)", file=sys.stderr)
     try:
         text, sources = rag.answer(cfg, " ".join(args.query), hits)
     except OllamaError as e:
         print(f"No answer: {e}\nClosest matches:", file=sys.stderr)
         _print_hits(hits)
         return 1
-    print(text + "\n")
+    print(_clean(text) + "\n")
     if sources:
         print("Sources (open with `recallos open NUMBER`):")
         _print_hits(sources, excerpt=False)
@@ -256,6 +263,12 @@ def cmd_reindex(cfg, args):
         raise SystemExit(f"Stopped early: {indexer.last_error}. The daemon will finish the rest.")
 
 
+def _positive(text: str) -> int:
+    if (number := int(text)) < 1:
+        raise ValueError
+    return number
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="recallos", description=
                                 "Search everything you have seen on your screen, locally.")
@@ -279,7 +292,7 @@ def parser() -> argparse.ArgumentParser:
     add("resume", cmd_resume, "end a pause")
     s = add("search", cmd_search, "find moments, for example: search invoice last week")
     s.add_argument("query", nargs="+")
-    s.add_argument("-n", "--limit", type=int, default=10)
+    s.add_argument("-n", "--limit", type=_positive, default=10, help="how many; default: 10")
     s.add_argument("--app", help="only this app")
     s.add_argument("--open", action="store_true", help="open the best match")
     s = add("ask", cmd_ask, "ask a question about what you have seen")
@@ -335,7 +348,10 @@ def main(argv=None) -> int:
         if args is None:
             return welcome(config.load()) or 0
         return args.func(config.load(), args) or 0
-    except (OllamaError, ValueError, RuntimeError, sqlite3.Error) as e:
+    except BrokenPipeError:  # the reader, such as `more`, was closed
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        return 0
+    except (OllamaError, OSError, ValueError, RuntimeError, sqlite3.Error) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):

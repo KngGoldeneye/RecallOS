@@ -11,7 +11,7 @@ STOPWORDS = set("""
 a about all am an and any are as at be been before but by can could did do does find for from had
 has have how i in into is it its look looked looking me my of on or read remember remind saw see
 seen show some something that the their them then there these they thing this those to was watched
-we were what when where which who why will with would you your
+we were what when where which who why will with would you your doing done working went
 """.split())
 
 
@@ -48,10 +48,24 @@ def _excerpt(text: str, words: list[str], size: int = 1000) -> str:
     return text[start : start + size]
 
 
+def _relevant(found: list[tuple], model: str) -> list[tuple]:
+    """Drop what is only the nearest because nothing nearer exists.
+
+    With nomic-embed-text, good matches have a distance of 0.28 to 0.42, and unrelated texts 0.45
+    and more.
+    """
+    if not found:
+        return []
+    limit = found[0][2] + 0.12
+    if "nomic-embed-text" in model:
+        limit = min(limit, 0.5)
+    return [row for row in found if row[2] <= limit]
+
+
 def search(cfg, store, query: str, limit: int = 10, app: str | None = None) -> Results:
     start, end, rest = timeparse.extract(query)
     words = [w for w in re.findall(r"\w+", rest.lower()) if w not in STOPWORDS]
-    pool = max(50, limit * 5)
+    pool = max(400, limit * 20)  # a page that was open for long has many captures
     note, chunks = "", {}
     if words:
         keyword = store.keyword(words, pool, start, end, app)
@@ -66,12 +80,13 @@ def search(cfg, store, query: str, limit: int = 10, app: str | None = None) -> R
         else:
             try:
                 vector = Ollama(cfg.ollama_url).embed(cfg.embed_model, [rest], query=True)[0]
-                semantic = store.semantic(vector, pool, start, end, app)
+                semantic = _relevant(
+                    store.semantic(vector, pool, start, end, app), cfg.embed_model)
             except OllamaError as e:
                 note = f"keyword search only: {e}"
-        chunks = dict(semantic)
+        chunks = {cid: text for cid, text, _ in semantic}
         scores: dict[int, float] = {}
-        for ranking in (keyword, [cid for cid, _ in semantic]):  # reciprocal rank fusion
+        for ranking in (keyword, [cid for cid, *_ in semantic]):  # reciprocal rank fusion
             for rank, cid in enumerate(ranking):
                 scores[cid] = scores.get(cid, 0) + 1 / (60 + rank)
         ids = sorted(scores, key=scores.get, reverse=True)

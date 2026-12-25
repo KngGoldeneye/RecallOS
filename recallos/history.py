@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -28,9 +29,9 @@ _BROWSERS = {
     "gecko": ("firefox", []),
 }
 _SUFFIX = re.compile(
-    r"( and \d+ more pages?)?( [-–—] [^-–—]+)?? [-–—] "
+    r"( and \d+ more pages?)?( [-–—] [^-–—]+)??\s?[-–—:]\s[\u200f\u201e]?"
     r"(Google Chrome(?: for Testing)?|Chromium|Brave|Vivaldi|Microsoft\W*Edge"
-    r"|Mozilla Firefox|Firefox)$")
+    r"|Mozilla Firefox|Firefox)[\u200f\u201c]?$")
 _URL = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:/[^\s|<>\"]*)?", re.I)
 
 
@@ -54,7 +55,7 @@ def page_titles(window_title: str) -> list[str]:
     match = _SUFFIX.search(window_title)
     if not match:
         return []
-    full = window_title[: match.start(3)].rstrip(" -–—")
+    full = window_title[: match.start(3)].rstrip(" -–—:\u200f\u201e")
     return list(dict.fromkeys([full, window_title[: match.start()]]))
 
 
@@ -72,40 +73,70 @@ def _files(kind: str, folders: list[str]) -> list[Path]:
     return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def lookup(app: str, window_title: str) -> str:
+def lookup(app: str, window_title: str, web_app: bool = False) -> str:
     """The most recently visited URL whose page title is the one in the window title, or ''."""
     spec = _browser(app)
-    titles = page_titles(window_title)
+    titles = page_titles(window_title) or ([window_title] if web_app and window_title else [])
     if not spec or not titles:
         return ""
     kind, folders = spec
-    sql = ("SELECT url FROM urls WHERE title = ? ORDER BY last_visit_time DESC LIMIT 1"
-           if kind == "chromium" else
-           "SELECT url FROM moz_places WHERE title = ? ORDER BY last_visit_date DESC LIMIT 1")
     try:
-        paths = _files(kind, folders)
-    except OSError as e:
-        log.info("the browser's history could not be found: %r", e)
-        return ""
-    for path in paths:
-        try:
-            # The browser keeps its database locked, so read a short-lived private copy.
-            with tempfile.TemporaryDirectory(prefix="recallos-") as tmp:
-                copy = Path(tmp) / "history.db"
-                shutil.copyfile(path, copy)
-                for extra in ("-wal", "-journal"):
-                    side = path.with_name(path.name + extra)
-                    if side.exists():
-                        shutil.copyfile(side, f"{copy}{extra}")
-                with closing(sqlite3.connect(copy)) as con:
-                    for title in titles:
-                        row = con.execute(sql, (title,)).fetchone()
-                        if row and row[0].startswith(("http://", "https://")):
-                            return row[0]
-        except (OSError, sqlite3.Error) as e:
-            # It happens while the browser is writing. The caller tries again.
-            log.info("the browser's history could not be read: %r", e)
+        for path in _files(kind, folders):
+            for title in titles:
+                url = _chromium(path, title) if kind == "chromium" else _firefox(path, title)
+                if url.startswith(("http://", "https://")):
+                    return url
+    except (OSError, sqlite3.Error) as e:
+        # It happens while the browser is writing. The caller tries again.
+        log.info("the browser's history could not be read: %r", e)
     return ""
+
+
+def _chromium(path: Path, title: str) -> str:
+    wal = path.with_name(path.name + "-wal")
+    if wal.exists() and wal.stat().st_size:
+        with tempfile.TemporaryDirectory(prefix="recallos-") as tmp:
+            return _query(_copy(path, tmp).as_uri(), title)
+    # The browser keeps the file locked. "immutable" reads it all the same, without a copy: a
+    # history can have 100 MB, and this happens for each new page.
+    return _query(path.as_uri() + "?mode=ro&immutable=1", title)
+
+
+def _query(uri: str, title: str) -> str:
+    with closing(sqlite3.connect(uri, uri=True)) as con:
+        row = con.execute("SELECT url FROM urls WHERE title = ? ORDER BY last_visit_time DESC"
+                          " LIMIT 1", (title,)).fetchone()
+    return row[0] if row else ""
+
+
+def _copy(path: Path, folder: str) -> Path:
+    copy = Path(folder) / "history.db"
+    shutil.copyfile(path, copy)
+    for extra in ("-wal", "-journal"):
+        side = path.with_name(path.name + extra)
+        if side.exists():
+            shutil.copyfile(side, f"{copy}{extra}")
+    return copy
+
+
+_firefox_pages: dict[Path, tuple[float, dict[str, str]]] = {}  # file -> (read at, title -> URL)
+
+
+def _firefox(path: Path, title: str) -> str:
+    """Firefox keeps new pages in a second file, which can only be read with a copy of both.
+
+    So all pages of the last days are read at once, and a missing one is looked for again only
+    after a while.
+    """
+    read_at, pages = _firefox_pages.get(path, (0.0, {}))
+    if title not in pages and time.time() - read_at > 45:
+        with tempfile.TemporaryDirectory(prefix="recallos-") as tmp, \
+                closing(sqlite3.connect(_copy(path, tmp))) as con:
+            pages = dict(con.execute(
+                "SELECT title, url FROM moz_places WHERE title != '' AND last_visit_date > ?"
+                " ORDER BY last_visit_date", ((time.time() - 3 * 86400) * 1e6,)))
+        _firefox_pages[path] = time.time(), pages
+    return pages.get(title, "")
 
 
 def from_text(text: str) -> str:

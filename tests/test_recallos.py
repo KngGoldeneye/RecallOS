@@ -1,4 +1,6 @@
+import dataclasses
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime
@@ -65,6 +67,16 @@ def add(store, text, ts=1000.0, vector=None, **ctx):
     ("on December 25", "2025-12-25 00", "2025-12-26 00", ""),
     ("3rd of June 2024 trip", "2024-06-03 00", "2024-06-04 00", "trip"),
     ("log 2026-12-01", "2026-12-01 00", "2026-12-02 00", "log"),
+    ("on tue", "2026-12-22 00", "2026-12-23 00", ""),
+    ("dec 3 invoice", "2026-12-03 00", "2026-12-04 00", "invoice"),
+    ("last 3 hours", "2026-12-24 12", "2026-12-24 15", ""),
+    ("page around 3pm yesterday", "2026-12-23 14", "2026-12-23 16", "page"),
+    ("Yesterday around 14:00 page", "2026-12-23 13", "2026-12-23 15", "page"),
+    ("yesterday at 3 page", "2026-12-23 00", "2026-12-24 00", "at 3 page"),
+    ("notes since monday", "2026-12-21 00", "2026-12-24 15", "notes"),
+    ("last weekend", "2026-12-19 00", "2026-12-21 00", ""),
+    ("last year", "2025-01-01 00", "2026-01-01 00", ""),
+    ("on the 31st", "2026-10-31 00", "2026-11-01 00", ""),
 ])
 def test_time_phrases(query, start, end, rest):
     got = timeparse.extract(query, NOW)
@@ -72,7 +84,9 @@ def test_time_phrases(query, start, end, rest):
     assert (list(got[:2]), got[2]) == (want, rest)
 
 
-@pytest.mark.parametrize("query", ["how may I help", "february 31", "week planner", "mondays"])
+@pytest.mark.parametrize("query", ["how may I help", "february 31", "week planner", "mondays",
+                                   "sat down", "sun protection", "weekend plans", "may I",
+                                   "on the 45th"])
 def test_no_time_phrase(query):
     assert timeparse.extract(query, NOW) == (None, None, query)
 
@@ -82,12 +96,12 @@ def test_no_time_phrase(query):
 def test_semantic_respects_time_and_deletes(store, cfg):
     old = add(store, "audio", 1000, [1.0, 0.0])
     new = add(store, "cooking", 5000, [0.0, 1.0])
-    assert [i for i, _ in store.semantic([1.0, 0.1], 5)] == [old, new]
-    assert [i for i, _ in store.semantic([1.0, 0.1], 5, start=4000)] == [new]
+    assert [i for i, *_ in store.semantic([1.0, 0.1], 5)] == [old, new]
+    assert [i for i, *_ in store.semantic([1.0, 0.1], 5, start=4000)] == [new]
     shot = store.shots / store.get(old)["shot"]
     assert store.delete([old]) == 1
     assert not shot.exists()
-    assert [i for i, _ in store.semantic([1.0, 0.1], 5)] == [new]
+    assert [i for i, *_ in store.semantic([1.0, 0.1], 5)] == [new]
     assert store.keyword(["audio"], 5) == []
 
 
@@ -230,12 +244,12 @@ def test_unchanged_areas_are_read_only_once(cfg, store, screen, monkeypatch):
     monkeypatch.setattr(daemon.ocr, "read", lambda im, *a: seen.append(im.size) or str(im.size))
     capturer, indexer = daemon.Capturer(cfg, store), daemon.Indexer(cfg, store)
     first = capturer.tick()
-    indexer._read_one(False)
+    indexer._read_some()
     assert seen == [(200, 200), (320, 360), (320, 360)]
     screen["image"] = screen["image"].copy()
     screen["image"].paste((255, 255, 255), (30, 30, 200, 200))  # inside the active window
     second = capturer.tick()
-    indexer._read_one(False)
+    indexer._read_some()
     assert seen[3:] == [(200, 200)]
     assert store.get(first)["text"] == store.get(second)["text"]
 
@@ -302,6 +316,22 @@ def test_background_windows_to_hide(cfg, app, title, hide):
     assert context._hide_in_background(Context(app=app, title=title), cfg) is hide
 
 
+def test_normal_browser_window_in_background(cfg):
+    page = Context(app="chrome.exe", title="Page - Google Chrome", normal=True)
+    assert not context._hide_in_background(page, cfg)
+    cfg.exclude_urls = ["mybank.com"]  # the address of a background window is not known
+    assert context._hide_in_background(page, cfg)
+
+
+def test_built_in_exclusions_stay_when_the_user_adds_some(cfg):
+    cfg.exclude_apps, cfg.exclude_titles = ["signal"], ["payroll"]
+    for ctx in (Context(app="KeePassXC.exe", title="x"), Context(app="Signal.exe", title="x"),
+                Context(app="excel", title="Payroll 2026"), Context(app="x", title="y (Incognito)"),
+                Context(app="chrome", title="x", unclear=True)):
+        assert context.excluded(ctx, cfg)
+    assert not context.excluded(Context(app="excel", title="Budget"), cfg)
+
+
 def test_switch_to_private_window_during_capture(cfg, store, screen, monkeypatch):
     windows = iter([Context(app="editor", title="a"), Context(app="1Password")])
     monkeypatch.setattr(context, "current", lambda: next(windows))
@@ -327,45 +357,107 @@ def test_excluded_url_found_later_deletes_capture(cfg, store, monkeypatch):
     Image.new("RGB", (8, 8)).save(cfg.shots / "a.webp")
     cid = store.add_capture(1.0, "a.webp", Context(app="chrome", title="B - Google Chrome"))
     monkeypatch.setattr(daemon.ocr, "read", lambda *a: "text")
-    monkeypatch.setattr(history, "lookup", lambda *a: "https://mybank.com/")
-    assert daemon.Indexer(cfg, store).step()
+    monkeypatch.setattr(history, "lookup", lambda *a, **k: "https://mybank.com/")
+    daemon.Indexer(cfg, store).step(wait_for_history=False)
     assert store.get(cid) is None and not (cfg.shots / "a.webp").exists()
 
 
 def test_incognito_window_is_discarded_unread(cfg, store, monkeypatch):
     # On Linux an incognito Chrome window has the same title as a normal one.
-    monkeypatch.setattr(history, "lookup", lambda *a: "")
+    monkeypatch.setattr(history, "lookup", lambda *a, **k: "")
     monkeypatch.setattr(daemon.ocr, "read", lambda *a: pytest.fail("must not be read"))
     Image.new("RGB", (8, 8)).save(cfg.shots / "a.webp")
     cid = store.add_capture(1.0, "a.webp", Context(app="chrome", title="B - Google Chrome"))
-    assert daemon.Indexer(cfg, store).step()
+    daemon.Indexer(cfg, store).step(wait_for_history=False)
     assert store.get(cid) is None and not (cfg.shots / "a.webp").exists()
 
 
-def test_page_that_reaches_the_history_late_is_kept(cfg, store, monkeypatch):
-    now, answers = [1000.0], iter(["", "", "https://a.example/"])
-    monkeypatch.setattr(daemon.time, "time", lambda: now[0])
-    monkeypatch.setattr(history, "lookup", lambda *a: next(answers))
+@pytest.fixture
+def page(cfg, store, monkeypatch):
+    """A new Chrome window. Set page["now"] and page["url"] (what the history says)."""
+    state = {"now": 1000.0, "url": ""}
+    monkeypatch.setattr(daemon.time, "time", lambda: state["now"])
+    monkeypatch.setattr(history, "lookup", lambda *a, **k: state["url"])
     monkeypatch.setattr(daemon.ocr, "read", lambda *a: "text")
-    Image.new("RGB", (8, 8)).save(cfg.shots / "a.webp")
-    cid = store.add_capture(1000.0, "a.webp", Context(app="chrome", title="B - Google Chrome"))
-    indexer = daemon.Indexer(cfg, store)
-    for now[0], done in ((1010, False), (1021, False), (1025, False), (1032, False), (1043, True)):
-        assert indexer._read_one(True) is done
-    assert store.get(cid)["url"] == "https://a.example/"
+
+    def add_page(**ctx):
+        name = f"{time.time_ns()}.webp"
+        Image.new("RGB", (8, 8)).save(cfg.shots / name)
+        return store.add_capture(1000.0, name, Context(
+            **{"app": "chrome", "title": "B - Google Chrome", **ctx}))
+
+    state["add"], state["indexer"] = add_page, daemon.Indexer(cfg, store)
+    state["indexer"].models_wait = 1e12
+    return state
 
 
-def test_page_that_is_never_in_the_history_is_deleted(cfg, store, monkeypatch):
-    now = [1000.0]
-    monkeypatch.setattr(daemon.time, "time", lambda: now[0])
-    monkeypatch.setattr(history, "lookup", lambda *a: "")
-    Image.new("RGB", (8, 8)).save(cfg.shots / "a.webp")
-    cid = store.add_capture(1000.0, "a.webp", Context(app="chrome", title="B - Google Chrome"))
+def test_page_that_reaches_the_history_late_is_kept(store, page):
+    cid = page["add"]()
+    for page["now"] in (1010, 1021, 1025, 1032):
+        assert not page["indexer"].step()
+    page["now"], page["url"] = 1043, "https://a.example/"
+    assert page["indexer"].step()
+    assert (store.get(cid)["url"], store.get(cid)["text"]) == ("https://a.example/", "text")
+
+
+def test_page_that_is_never_in_the_history_is_deleted(store, page):
+    cid = page["add"]()
+    page["now"] = 1030
+    assert not page["indexer"].step() and store.get(cid)
+    page["now"] = 1071
+    page["indexer"].step()
+    assert store.get(cid) is None
+
+
+def test_page_that_the_browser_calls_normal_is_kept_without_history(cfg, store, page):
+    cid, web_app = page["add"](normal=True), page["add"](normal=True, title="Mail")
+    page["now"] = 1071
+    while page["indexer"].step():
+        pass
+    assert store.get(cid)["text"] == store.get(web_app)["text"] == "text"
+    cfg.exclude_urls = ["mybank.com"]  # then an unknown address is a reason to discard
+    cid = page["add"](normal=True)
+    page["indexer"].step()
+    assert store.get(cid) is None
+
+
+def test_waiting_page_does_not_hold_up_others_and_the_newest_is_read_first(store, page):
+    waiting = page["add"]()
+    first, second = page["add"](app="x"), page["add"](app="x")
+    page["now"] = 1005
+    assert page["indexer"].step()
+    assert [store.get(i)["stage"] for i in (waiting, first, second)] == [0, 0, 1]
+    assert page["indexer"].step() and not page["indexer"].step()
+    assert [store.get(i)["stage"] for i in (waiting, first, second)] == [0, 1, 1]
+
+
+def test_embedding_goes_on_while_reading_is_behind(cfg, store, monkeypatch):
+    monkeypatch.setattr(daemon.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(daemon.ocr, "engine", lambda choice: "tesseract")
+    monkeypatch.setattr(daemon.ocr, "read", lambda im, *a: f"text {im.getpixel((0, 0))[0]}")
+    ids = []
+    for i in range(20):
+        Image.new("RGB", (8, 8), (i * 10, 0, 0)).save(cfg.shots / f"{i}.png")
+        ids.append(store.add_capture(1.0, f"{i}.png", Context(app="x", title="t")))
+    (cfg.shots / "19.png").write_text("broken")
     indexer = daemon.Indexer(cfg, store)
-    now[0] = 1030
-    assert not indexer._read_one(True) and store.get(cid)
-    now[0] = 1071
-    assert indexer._read_one(True) and store.get(cid) is None
+    monkeypatch.setattr(indexer.ollama, "embed", lambda m, texts, query=False: [[1.0]] * len(texts))
+    monkeypatch.setattr(indexer.ollama, "describe", lambda *a: pytest.fail("too early"))
+    assert indexer.step()
+    # The newest four at once. One is broken, and one of the others is embedded already.
+    assert [store.get(i)["stage"] for i in ids] == [0] * 16 + [1, 1, 2, 0]
+    assert store.get(ids[17])["text"] == "text 170"
+
+
+def test_oldest_captures_go_when_space_runs_out(cfg, store):
+    ids = [add(store, f"t{i}", time.time() - 100 + i) for i in range(5)]
+    for i in ids:
+        (cfg.shots / store.get(i)["shot"]).write_bytes(b"x" * 1000)
+    cfg.max_screenshots_gb = 2500 / 1e9
+    assert daemon.prune(cfg, store) == 3
+    assert store.select_ids() == ids[3:]
+    cfg.max_screenshots_gb = 0
+    assert daemon.prune(cfg, store) == 0
 
 
 def test_black_picture_is_not_saved(cfg, store, screen):
@@ -375,7 +467,7 @@ def test_black_picture_is_not_saved(cfg, store, screen):
 
 def test_one_failing_capture_does_not_block_the_rest(cfg, store, monkeypatch):
     cfg.vision = "off"
-    bad, good = add(store, "bad"), add(store, "good")
+    good, bad = add(store, "good"), add(store, "bad")
     indexer = daemon.Indexer(cfg, store)
 
     def embed(model, texts, query=False):
@@ -445,26 +537,30 @@ def test_link_target_ignores_garbage():
     assert context.link_target(b"\xff" * 100) == ""
 
 
-@pytest.mark.parametrize("name, private", [
-    ("Page - Google Chrome (Incognito)", True),
-    ("Page - Microsoft Edge (InPrivate)", True),
-    ("Seite - Google Chrome (Inkognito)", True),
-    ("Google Chrome\uff08\u30b7\u30fc\u30af\u30ec\u30c3\u30c8\uff09", True),
-    ("Page - Google Chrome", False),
-    ("What is (incognito) mode? - Google Chrome", False),
-    ("Google Chrome (guide) - Google Chrome", False),
-    ("Page - Google Chrome - Max (Work)", False),
-    ("", False),
+@pytest.mark.parametrize("name, title, web_app, verdict", [
+    ("Page - Google Chrome (Incognito)", "Page - Google Chrome", False, "private"),
+    ("Page - Microsoft Edge (InPrivate)", "Page - [InPrivate] - Edge", False, "private"),
+    ("Seite - Google Chrome (Inkognito)", "Seite - Google Chrome", False, "private"),
+    ("Google Chrome\uff08\u30b7\u30fc\u30af\u30ec\u30c3\u30c8\uff09", "x", False, "private"),
+    ("Page \u200f- Microsoft Edge\u200f (InPrivate)", "x", False, "private"),  # Hebrew
+    # Lithuanian
+    ("\u201ePage\u2013 \u201eGoogle Chrome\u201c\u201c (Inkognito)", "x", False, "private"),
+    ("Page \u2013 \u201eMicrosoft Edge\u201c", "x", False, "normal"),
+    ("Page - Google Chrome (Guest)", "Page - Google Chrome", False, "private"),
+    ("Page - Google Chrome", "Page - Google Chrome", False, "normal"),
+    ("Page - Microsoft Edge", "Page and 2 more pages - Work - Edge", False, "normal"),
+    ("What is (incognito) mode? - Google Chrome", "x", False, "normal"),
+    ("Google Chrome (guide) - Google Chrome", "x", False, "normal"),
+    ("Page - Google Chrome - Max (Work)", "Page - Google Chrome", False, ""),
+    ("", "Page - Google Chrome", False, ""),
+    ("127.0.0.1:8123 says", "Page - Google Chrome", False, "unclear"),
+    ("Mail", "Mail", True, "normal"),
+    ("Mail (3)", "Mail (3)", True, "normal"),
+    ("Mail (Incognito)", "Mail", True, "private"),
+    ("mail.example says", "Mail", True, "unclear"),
 ])
-def test_private_name(name, private):
-    assert windows_private.name_is_private(name) is private
-
-
-def test_unclear_name():
-    assert windows_private.name_is_unclear("127.0.0.1:8123 says")
-    assert not windows_private.name_is_unclear("Page - Google Chrome")
-    assert not windows_private.name_is_unclear("")  # not told: the history check remains
-    assert windows_private.is_unclear(0, "", False)
+def test_what_the_name_says_about_privacy(name, title, web_app, verdict):
+    assert windows_private.judge_name(name, title, web_app) == verdict
 
 
 # --- URLs ---
@@ -472,23 +568,50 @@ def test_unclear_name():
 def test_history_lookup(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(history.sys, "platform", "linux")
-    profile = tmp_path / "google-chrome" / "Default"
+    profile = tmp_path / "google-chrome" / "My Profile #1"
     profile.mkdir(parents=True)
-    with sqlite3.connect(profile / "History") as con:
-        con.execute("CREATE TABLE urls (url, title, last_visit_time)")
-        con.executemany("INSERT INTO urls VALUES (?,?,?)", [
-            ("https://old.example/", "Docs - Intro", 1),
-            ("https://new.example/", "Docs - Intro", 2),
-            ("https://wrong.example/", "Docs", 3)])
-    con.close()
+    browser = sqlite3.connect(profile / "History", isolation_level=None)
+    browser.execute("CREATE TABLE urls (url, title, last_visit_time)")
+    browser.executemany("INSERT INTO urls VALUES (?,?,?)", [
+        ("https://old.example/", "Docs - Intro", 1),
+        ("https://new.example/", "Docs - Intro", 2),
+        ("https://wrong.example/", "Docs", 3), ("https://mail.example/", "Mail", 4)])
+    browser.execute("PRAGMA locking_mode = EXCLUSIVE")  # as Chrome does while it runs
+    browser.execute("BEGIN EXCLUSIVE")
     assert history.lookup("chrome", "Docs - Intro - Google Chrome") == "https://new.example/"
     assert history.lookup("chrome", "Other - Google Chrome") == ""
+    assert history.lookup("chrome", "Mail") == ""
+    assert history.lookup("chrome", "Mail", web_app=True) == "https://mail.example/"
+    browser.execute("COMMIT")
+    browser.execute("PRAGMA journal_mode = WAL")  # newer pages are then in a second file
+    browser.execute("INSERT INTO urls VALUES ('https://wal.example/', 'Late', 5)")
+    assert history.lookup("chrome", "Late - Google Chrome") == "https://wal.example/"
+    browser.close()
+
+
+def test_firefox_history_is_read_rarely(tmp_path, monkeypatch):
+    path, copies = tmp_path / "places.sqlite", []
+    with sqlite3.connect(path) as con:
+        con.execute("CREATE TABLE moz_places (url, title, last_visit_date)")
+        con.executemany("INSERT INTO moz_places VALUES (?,?,?)", [
+            ("https://a.example/1", "A", time.time() * 1e6 - 5), ("https://old.example/", "O", 1),
+            ("https://a.example/2", "A", time.time() * 1e6)])
+    con.close()
+    monkeypatch.setattr(history, "_files", lambda *a: [path])
+    copy = history._copy
+    monkeypatch.setattr(history, "_copy", lambda *a: copies.append(1) or copy(*a))
+    assert history.lookup("firefox", "A \u2014 Mozilla Firefox") == "https://a.example/2"
+    assert history.lookup("firefox", "O \u2014 Mozilla Firefox") == ""
+    assert len(copies) == 1
 
 
 def test_page_titles():
     assert history.page_titles("A - B - Google Chrome") == ["A - B", "A"]
     assert "Page" in history.page_titles("Page and 3 more pages - Personal - Microsoft\u200b Edge")
     assert history.page_titles("Page — Mozilla Firefox") == ["Page"]
+    assert "Page" in history.page_titles("Page: Microsoft Edge")  # Russian
+    assert "Page" in history.page_titles("Page\u2013 \u201eGoogle Chrome\u201c")  # Lithuanian
+    assert history.page_titles("Chrome tips: speed") == []
 
 
 def test_url_from_text():
@@ -553,6 +676,24 @@ def test_bad_settings_are_refused(cfg, text):
 
 def test_default_file_matches_defaults(cfg):
     assert cfg == config.Config(cfg.home)
+    # Its lines are only examples until the # is removed. Then they must say the same.
+    path = cfg.home / "config.toml"
+    text = re.sub(r"(?m)^#(?=[a-z_]+ = )", "", path.read_text())
+    path.write_text("\ufeff" + text, encoding="utf-8")  # some editors add this mark
+    assert config.load(cfg.home) == cfg
+    assert set(re.findall(r"(?m)^([a-z_]+) = ", text)) == \
+        {f.name for f in dataclasses.fields(config.Config)} - {"home"}
+
+
+def test_unrelated_results_are_dropped():
+    found = [(1, "a", 0.33), (2, "b", 0.41), (3, "c", 0.46), (4, "d", 0.7)]
+    assert [r[0] for r in search._relevant(found, "nomic-embed-text")] == [1, 2]
+    assert search._relevant([(1, "a", 0.55)], "nomic-embed-text") == []
+    assert search._relevant([(1, "a", 0.55)], "other") == [(1, "a", 0.55)]
+
+
+def test_titles_cannot_control_the_terminal(capsys):
+    assert cli._clean("a\x1b[2Jb\r\u202ec\nd") == "a [2Jb  c\nd"
 
 
 def test_commands_to_start_itself(monkeypatch, tmp_path):

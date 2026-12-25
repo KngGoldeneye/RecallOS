@@ -48,6 +48,7 @@ BROWSERS = [
 ]
 for name, *_ in BROWSERS:
     PAGES[name] = PAGE.format(title=f"Museum {name}")
+    PAGES[f"app-{name}"] = f"<title>App {name}</title><h1>Unread messages</h1>"
 
 
 def in_front(title):
@@ -83,6 +84,19 @@ for name, command, private in BROWSERS:
     check(f"{name}: normal window is not taken for private",
           not context.current().private, context.current())
     press("esc")
+    # --- it stays readable behind another program ---
+    note(f"front-{name}", 560, 420, 420, 240)
+    time.sleep(6)
+    if private != ["-private-window"]:
+        # --- a page that never reaches the history, and one without the browser's name ---
+        subprocess.Popen(command)
+        check(f"{name}: empty tab opens", in_front("New"), context.current())
+        time.sleep(5)
+        subprocess.Popen([command[0], f"--app={url}app-{name}"])
+        check(f"{name}: web app opens", in_front(f"App {name}"), context.current())
+        check(f"{name}: web app is not taken for private", context.current().normal,
+              context.current())
+        time.sleep(5)
     time.sleep(12)  # the browser saves its history, so that it knows this page
     # --- the same page in a private window, with all kinds of pop-ups ---
     before = max(r["id"] for r in captures())
@@ -99,11 +113,16 @@ for name, command, private in BROWSERS:
               now.private or not now.title, now)
         press("esc")
         press("esc", pause=1)
+    if private != ["-private-window"]:
+        subprocess.Popen([command[0], *private, f"--app={page}?private"])
+        time.sleep(7)
+        now = context.current()
+        check(f"{name}: private web app is recognised", now.private, now)
     subprocess.Popen([*command, *private, page + "?ask"])
     time.sleep(9)
     now = context.current()
     print("alert, private:", now, flush=True)
-    check(f"{name}: message belongs to the private window", now.private or not now.app, now)
+    check(f"{name}: message belongs to the private window", now.private or now.unclear, now)
     press("esc")
     check(f"{name}: nothing was saved meanwhile", captures()[-1]["id"] <= before,
           [(r["id"], r["title"]) for r in captures() if r["id"] > before])
@@ -138,6 +157,16 @@ for name, *_ in BROWSERS:
     check(f"{name}: its pop-up is kept under the page's title",
           any("Save As" in r["text"] or "File name" in r["text"] for r in mine),
           [r["text"] for r in mine])
+    check(f"{name}: normal page is readable behind a program", any(
+        r["title"].startswith(f"front-{name}") and "Opening hours" in r["text"] for r in rows),
+        [r["text"] for r in rows if r["title"].startswith(f"front-{name}")])
+    if name != "firefox":
+        check(f"{name}: web app is kept", any(
+            r["title"] == f"App {name}" and "Unread messages" in r["text"]
+            and r["url"].endswith(f"/app-{name}") for r in rows),
+            [(r["title"], r["url"], r["text"]) for r in rows if "App" in r["title"]])
+        check(f"{name}: page without history is kept",
+              any(r["title"].lower().startswith("new tab") for r in rows))
     check(f"{name}: private address is not kept", not any("?" in r["url"] for r in rows),
           [r["url"] for r in rows])
     check(f"{name}: program in front of it is kept",

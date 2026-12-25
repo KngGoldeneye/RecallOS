@@ -8,15 +8,16 @@ on:
     branches: ["**"]
     paths:
       - packaging/**
-      - recallos/__init__.py
-      - recallos/launch.py
+      - recallos/**
+      - pyproject.toml
+      - tests/windows_*.py
       - .github/workflows/release.yml
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -51,7 +52,7 @@ jobs:
       matrix:
         check: [windows_desktop, windows_private_windows, windows_package]
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
