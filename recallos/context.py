@@ -187,7 +187,12 @@ def _describe_window(window, with_file: bool) -> Context:
         kernel32.CloseHandle(handle)
     if with_file:
         file_path = _path_in_title(title) or file_path or _recent_file(title)
-    return Context(Path(app_path).name, title, file_path=file_path, app_path=app_path)
+    app = Path(app_path).name
+    private = False
+    if history.is_browser(app):
+        from . import windows_private
+        private = windows_private.is_private(window)
+    return Context(app, title, file_path=file_path, app_path=app_path, private=private)
 
 
 def _main_window(window):

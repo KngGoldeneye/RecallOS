@@ -7,7 +7,19 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from recallos import cli, config, context, daemon, history, ocr, opener, rag, search, timeparse
+from recallos import (
+    cli,
+    config,
+    context,
+    daemon,
+    history,
+    ocr,
+    opener,
+    rag,
+    search,
+    timeparse,
+    windows_private,
+)
 from recallos.context import Context
 from recallos.db import Store
 from recallos.ollama import OllamaError
@@ -429,6 +441,21 @@ def test_title_names_file(title, path, match):
 def test_link_target_ignores_garbage():
     assert context.link_target(b"") == ""
     assert context.link_target(b"\xff" * 100) == ""
+
+
+@pytest.mark.parametrize("name, private", [
+    ("Page - Google Chrome (Incognito)", True),
+    ("Page - Microsoft Edge (InPrivate)", True),
+    ("Seite - Google Chrome (Inkognito)", True),
+    ("Google Chrome\uff08\u30b7\u30fc\u30af\u30ec\u30c3\u30c8\uff09", True),
+    ("Page - Google Chrome", False),
+    ("What is (incognito) mode? - Google Chrome", False),
+    ("Google Chrome (guide) - Google Chrome", False),
+    ("Page - Google Chrome - Max (Work)", False),
+    ("", False),
+])
+def test_private_name(name, private):
+    assert windows_private.name_is_private(name) is private
 
 
 # --- URLs ---
