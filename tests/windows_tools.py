@@ -188,7 +188,7 @@ PAGES = {}  # name -> HTML, filled in by the check
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        page = PAGES.get(self.path.strip("/"), "")
+        page = PAGES.get(self.path.strip("/").split("?")[0], "")
         self.send_response(200 if page else 404)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
