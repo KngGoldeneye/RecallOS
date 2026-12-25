@@ -28,7 +28,7 @@ require_window_info = true
 keep_unverified_pages = false
 
 # --- Text and models ---
-ocr = "auto"                # "auto", "windows", "apple" or "tesseract"
+ocr = "auto"                # "auto" (best one installed), "tesseract", "windows" or "apple"
 ocr_language = "eng"        # Tesseract language code(s), e.g. "eng+deu"
 ollama_url = "http://127.0.0.1:11434"
 chat_model = "llama3.2:3b"

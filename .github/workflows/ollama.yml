@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - recallos/daemon.py
+      - recallos/ocr.py
       - recallos/ollama.py
       - recallos/rag.py
       - recallos/search.py
@@ -24,6 +25,9 @@ jobs:
       - uses: actions/setup-python@v6
         with: {python-version: "3.13"}
       - run: pip install .
+      - name: Install Tesseract
+        timeout-minutes: 5
+        run: winget install UB-Mannheim.TesseractOCR --accept-source-agreements --accept-package-agreements --disable-interactivity
       - name: Install Ollama
         timeout-minutes: 8
         run: |

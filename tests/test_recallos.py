@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from recallos import cli, config, context, daemon, history, opener, rag, search, timeparse
+from recallos import cli, config, context, daemon, history, ocr, opener, rag, search, timeparse
 from recallos.context import Context
 from recallos.db import Store
 from recallos.ollama import OllamaError
@@ -107,6 +107,22 @@ def test_search_falls_back_to_keywords_and_merges_same_page(store, cfg):
     r = search.search(cfg, store, 'what was that "audio" repo* about processing?')
     assert [h.url for h in r.hits] == ["https://github.com/x/y"]
     assert "keyword search only" in r.note
+
+
+def test_search_skips_a_half_loaded_page(store, cfg):
+    cfg.ollama_url = "http://127.0.0.1:9"
+    page = {"url": "https://a.example/", "title": "Trip"}
+    add(store, "trip", **page)
+    full = add(store, "trip to Lisbon from gate B12, seat 21A, and much more text here", **page)
+    assert [h.id for h in search.search(cfg, store, "trip").hits] == [full]
+
+
+@pytest.mark.parametrize("installed, engine", [("tesseract.exe", "tesseract"), (None, "windows")])
+def test_windows_prefers_tesseract(monkeypatch, installed, engine):
+    monkeypatch.setattr(ocr.sys, "platform", "win32")
+    monkeypatch.setattr(ocr, "tesseract_path", lambda: installed)
+    monkeypatch.setattr(ocr, "_windows_engine", lambda: None)
+    assert ocr.engine("auto") == engine
 
 
 def test_reset_embeddings_allows_another_dimension(store):

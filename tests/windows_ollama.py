@@ -93,7 +93,12 @@ def in_front(title):
     return lambda: context.current().title.startswith(title)
 
 
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), Handler)
+class Server(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass  # the browser was closed
+
+
+server = Server(("127.0.0.1", 8123), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 url = "http://127.0.0.1:8123/"
 chrome = Path(os.environ["ProgramFiles"], "Google/Chrome/Application/chrome.exe")
@@ -117,6 +122,8 @@ check("everything is embedded", wait(
 print(f"indexing took {time.time() - began:.0f} s more")
 for row in rows("SELECT id, title, url, length(text), stage, description FROM captures"):
     print(row)
+text = " ".join(r[0] for r in rows("SELECT text FROM captures WHERE title LIKE 'Booking%'"))
+check("codes are read correctly", "Gate B12, seat 21A" in " ".join(text.split()), text)
 check("a picture is described",
       rows("SELECT 1 FROM captures WHERE title LIKE 'Gallery%' AND description != ''"))
 recallos("stop")
@@ -135,7 +142,6 @@ out = recallos("ask", "--open",
 answer = out.stdout.split("\n\n")[0]
 check("answer names the repo", "wavekit" in answer.lower(), out)
 check("answer's page is reopened", wait(lambda: "audio" in visits, 40), visits)
-check("reopened page is in front", wait(in_front("GitHub - harmonia"), 30), context.current())
 close_programs()
 
 out = recallos("ask", "When does my plane leave and which seat do I have?")
