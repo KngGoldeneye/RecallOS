@@ -121,13 +121,14 @@ time.sleep(25)  # browsers save their history with a delay
 began = time.time()
 check("everything is embedded", wait(
     lambda: not rows("SELECT 1 FROM captures WHERE stage < 2"), 400), recallos("status").stdout)
-print(f"indexing took {time.time() - began:.0f} s more")
+print(f"embedding took {time.time() - began:.0f} s more")
+PICTURE = "SELECT 1 FROM captures WHERE title LIKE 'Gallery%' AND description LIKE '%house%'"
+check("a picture is described", wait(lambda: rows(PICTURE), 900))
+print(f"descriptions took {time.time() - began:.0f} s")
 for row in rows("SELECT id, title, url, length(text), stage, description FROM captures"):
     print(row)
 text = " ".join(r[0] for r in rows("SELECT text FROM captures WHERE title LIKE 'Booking%'"))
 check("codes are read correctly", "Gate B12, seat 21A" in " ".join(text.split()), text)
-check("a picture is described",
-      rows("SELECT 1 FROM captures WHERE title LIKE 'Gallery%' AND description != ''"))
 recallos("stop")
 print((home / "daemon.log").read_text(encoding="utf-8"))
 close_programs()

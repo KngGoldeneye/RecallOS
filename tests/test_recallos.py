@@ -246,6 +246,20 @@ def test_one_failing_capture_does_not_block_the_rest(cfg, store, monkeypatch):
     assert (store.get(bad)["stage"], store.get(good)["stage"]) == (1, 2)
 
 
+def test_text_is_embedded_before_pictures_are_described(cfg, store, monkeypatch):
+    for text in ("one", "two"):
+        add(store, text)
+    indexer, calls = daemon.Indexer(cfg, store), []
+    monkeypatch.setattr(indexer.ollama, "models", lambda: {cfg.vision_model})
+    monkeypatch.setattr(indexer.ollama, "embed", lambda model, texts, query=False:
+                        calls.append("embed") or [[1.0, 0.0]] * len(texts))
+    monkeypatch.setattr(indexer.ollama, "describe", lambda *a: calls.append("describe") or "a cat")
+    while indexer.step():
+        pass
+    assert calls == ["embed", "embed", "describe", "embed", "describe", "embed"]
+    assert len(store.keyword(["cat"], 5)) == 2
+
+
 def test_chunks_cover_everything():
     words = [f"w{i}" for i in range(2000)]
     chunks = daemon.chunk(" ".join(words))

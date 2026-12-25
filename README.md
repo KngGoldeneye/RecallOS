@@ -40,7 +40,7 @@ py -m venv .venv
 .venv\Scripts\pip install .
 ollama pull nomic-embed-text
 ollama pull llama3.2:3b
-ollama pull moondream
+ollama pull qwen3-vl:2b-instruct
 .venv\Scripts\recallos doctor
 .venv\Scripts\recallos start
 .venv\Scripts\recallos autostart on    # optional: start at every sign-in
@@ -52,6 +52,9 @@ Type `.venv\Scripts\recallos` wherever this page says `recallos`. If you move or
 RecallOS finds Tesseract by itself. Without it, Windows' own OCR is used, which often misreads codes
 and numbers ("seat 21A" as "seat 2 IA"), and then answers are wrong too.
 
+Descriptions of pictures take about a minute each without a graphics card and keep the processor busy
+meanwhile. To do without them, set `vision = "off"` in `%USERPROFILE%\.recallos\config.toml`.
+
 **macOS and Linux**:
 
 ```bash
@@ -60,7 +63,7 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install .
 ollama pull nomic-embed-text    # search by meaning
 ollama pull llama3.2:3b         # answers
-ollama pull moondream           # descriptions of screens with little text (optional)
+ollama pull qwen3-vl:2b-instruct    # descriptions of screens with little text (optional)
 recallos doctor                 # says what is missing
 ```
 

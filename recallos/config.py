@@ -33,8 +33,9 @@ ocr_language = "eng"        # Tesseract language code(s), e.g. "eng+deu"
 ollama_url = "http://127.0.0.1:11434"
 chat_model = "llama3.2:3b"
 embed_model = "nomic-embed-text"   # run `recallos reindex` after changing this
-vision_model = "moondream"
-vision = "auto"             # "auto" = only when OCR finds little text, "always", or "off"
+vision_model = "qwen3-vl:2b-instruct"
+vision = "auto"             # "auto" = only when OCR finds little text, "always", or "off".
+                            # Takes about a minute per screen without a graphics card.
 """
 
 
@@ -61,7 +62,7 @@ class Config:
     ollama_url: str = "http://127.0.0.1:11434"
     chat_model: str = "llama3.2:3b"
     embed_model: str = "nomic-embed-text"
-    vision_model: str = "moondream"
+    vision_model: str = "qwen3-vl:2b-instruct"
     vision: str = "auto"
 
     @property

@@ -57,10 +57,10 @@ class Ollama:
     def describe(self, model: str, png: bytes) -> str:
         reply = self._json("/api/generate", {
             "model": model,
-            "prompt": "Describe what is shown on this computer screen in two or three sentences.",
+            "prompt": "Describe what this computer screen shows in one or two sentences.",
             "images": [base64.b64encode(png).decode()],
             "stream": False,
-            "options": {"temperature": 0, "num_predict": 200},
+            "options": {"temperature": 0, "num_predict": 150},
         }, 600)
         return reply.get("response", "").strip()
 

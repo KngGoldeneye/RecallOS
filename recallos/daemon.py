@@ -19,7 +19,7 @@ log = logging.getLogger("recallos")
 
 GAP = 120           # a pause this long (sleep, exclusion, stop) always starts a new capture
 HISTORY_DELAY = 20  # browsers write their history to disk every ~10 seconds
-SPARSE_TEXT = 500   # characters; below this, "auto" asks the vision model. Tabs, menus and the
+SPARSE_TEXT = 400   # characters; below this, "auto" asks the vision model. Tabs, menus and the
                     # taskbar alone are 200 to 300.
 
 
@@ -237,31 +237,30 @@ class Indexer:
             return False
         row = None
         try:
+            # Text first: a description can take a minute without a graphics card, and must not
+            # hold up the search for everything else.
+            if self.store.has_vec and (rows := self._next("stage = 1", self.retry)):
+                made_with = self.store.meta("embed_model")
+                if made_with not in (None, self.cfg.embed_model):
+                    raise OllamaError(
+                        f"index was made with {made_with}, not {self.cfg.embed_model};"
+                        " run `recallos reindex`")
+                row = rows[0]
+                self._embed(row)
+                self.last_error = ""
+                return True
             if self.cfg.vision != "off" and self.cfg.vision_model:
                 sparse = "" if self.cfg.vision == "always" else \
                     f" AND length(text) < {SPARSE_TEXT}"
                 rows = self._next(f"stage > 0 AND vision_done = 0{sparse}", self.retry)
                 if rows and self.cfg.vision_model in self.ollama.models():
                     row = rows[0]
-                    self._describe(row)
+                    self._describe(row)  # it is then embedded again
                     return True
-            if not self.store.has_vec:
-                return False
-            rows = self._next("stage = 1", self.retry)
-            if not rows:
-                if self.retry:
-                    self.retry.clear()
-                    self.models_wait = time.time() + 60
-                return False
-            made_with = self.store.meta("embed_model")
-            if made_with not in (None, self.cfg.embed_model):
-                raise OllamaError(
-                    f"index was made with {made_with}, not {self.cfg.embed_model};"
-                    " run `recallos reindex`")
-            row = rows[0]
-            self._embed(row)
-            self.last_error = ""
-            return True
+            if self.retry:
+                self.retry.clear()
+                self.models_wait = time.time() + 60
+            return False
         except (OllamaError, OSError) as e:
             if str(e) != self.last_error:
                 log.warning("indexing is waiting: %s", e)
