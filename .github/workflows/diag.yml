@@ -2,18 +2,8 @@ name: diag
 on: push
 permissions: {contents: read}
 jobs:
-  win:
-    runs-on: windows-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: {python-version: "3.13"}
-      - run: pip install .
-      - run: python tests/diagw.py
-        env: {PYTHONIOENCODING: "utf-8"}
   mac:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
