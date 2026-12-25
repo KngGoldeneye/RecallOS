@@ -93,6 +93,10 @@ def dump(label):
 
 
 # --- unplug the monitor that the active window is on, while recording ---
+subprocess.Popen([*chrome, url + "dense"])
+move("Dense page", 0, 0, 900, 700)
+time.sleep(25)
+close_programs()
 second_monitor(1024, 0, 3840, 2160, 150)
 check("starts", recallos("start").returncode == 0)
 subprocess.Popen([*edge, "--inprivate", url + "secret"])
