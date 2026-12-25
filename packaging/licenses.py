@@ -27,4 +27,5 @@ for dist in sorted(metadata.distributions(), key=lambda d: d.name.lower()):
                                                                   errors="replace")
     print(dist.name, dist.version, len(text))
     parts.append(text)
+parts.append(Path(__file__).with_name("missing-licenses.txt").read_text(encoding="utf-8"))
 Path(sys.argv[1]).write_text(("\n\n" + "=" * 80 + "\n\n").join(parts), encoding="utf-8")

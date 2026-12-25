@@ -52,6 +52,8 @@ def running():
     return out.count("recallos.exe")
 
 
+# Started through the desktop, it does not see our RECALLOS_HOME and uses its normal folder.
+own_home = os.environ.pop("RECALLOS_HOME")
 double_click("n", "")  # no, then Enter to close
 check("window closes on Enter", wait(lambda: running() == 0, 10), running())
 check("does not record without a yes", "not running" in recallos("status").stdout)
@@ -59,6 +61,7 @@ double_click("y", "n", "")  # record, but not at every sign-in
 status = recallos("status").stdout
 check("records after a yes", "recording" in status and "sign-in off" in status, status)
 check("stops recording", recallos("stop").returncode == 0)
+os.environ["RECALLOS_HOME"] = own_home
 
 # --- the usual way, with Tesseract as a separate program ---
 check("starts", recallos("start").returncode == 0)
