@@ -9,7 +9,7 @@ import sys
 import time
 from datetime import datetime
 
-from . import config, daemon, ocr, opener, rag, timeparse
+from . import autostart, config, daemon, ocr, opener, rag, timeparse
 from .db import Store
 from .ollama import Ollama, OllamaError
 from .search import search
@@ -103,6 +103,21 @@ def cmd_stop(cfg, args):
     return 1
 
 
+def cmd_autostart(cfg, args):
+    if sys.platform != "win32":
+        raise SystemExit("autostart is only available on Windows for now.")
+    if args.state == "on":
+        autostart.enable()
+        print("RecallOS will start recording each time you sign in to Windows.")
+        if not daemon.is_running(cfg.home):
+            print("It is not running now: use `recallos start`.")
+    elif args.state == "off":
+        autostart.disable()
+        print("RecallOS will no longer start when you sign in.")
+    else:
+        print(f"Start at sign-in: {autostart.state()}")
+
+
 def cmd_status(cfg, args):
     state = "not running"
     if daemon.is_running(cfg.home):
@@ -110,6 +125,8 @@ def cmd_status(cfg, args):
     store = _store(cfg)
     s = store.stats()
     print(f"State      {state}")
+    if sys.platform == "win32":
+        print(f"At sign-in {autostart.state()}")
     print(f"Captures   {s['n']}")
     if s["n"]:
         fmt = "%Y-%m-%d %H:%M"
@@ -250,6 +267,8 @@ def parser() -> argparse.ArgumentParser:
     add("start", cmd_start, "start recording in the background")
     add("run", cmd_run, "record in this terminal until Ctrl+C")
     add("stop", cmd_stop, "stop recording")
+    s = add("autostart", cmd_autostart, "start recording when you sign in (Windows)")
+    s.add_argument("state", nargs="?", choices=["on", "off"], help="default: show the setting")
     add("status", cmd_status, "show what is recorded and what is waiting")
     s = add("pause", cmd_pause, "stop saving for a while")
     s.add_argument("duration", nargs="?", help="for example 30m or 2h; default: until resume")

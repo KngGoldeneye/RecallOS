@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import winreg
 from pathlib import Path
 
 PAGES = {
@@ -94,6 +95,30 @@ for title, *command in (
 time.sleep(26)  # browsers save their history with a delay
 check("runs", "recording" in recallos("status").stdout)
 check("stops", recallos("stop").returncode == 0)
+
+# Start at sign-in: run the registered command the way Windows does, from another folder.
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+check("autostart turns on", recallos("autostart", "on").returncode == 0)
+with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+    line = winreg.QueryValueEx(key, "RecallOS")[0]
+print(line)
+subprocess.Popen(line, cwd=os.environ["SystemRoot"])
+for _ in range(20):
+    time.sleep(1)
+    status = recallos("status").stdout
+    if "recording" in status:
+        break
+check("sign-in command starts recording", "recording" in status and "sign-in on" in status, status)
+check("stops again", recallos("stop").returncode == 0)
+with winreg.CreateKey(winreg.HKEY_CURRENT_USER, APPROVED) as key:
+    winreg.SetValueEx(key, "RecallOS", 0, winreg.REG_BINARY, b"\3" + b"\0" * 11)
+check("sees Task Manager's switch", "disabled in Task" in recallos("autostart").stdout)
+recallos("autostart", "on")
+check("on overrides it", "sign-in: on" in recallos("autostart").stdout)
+recallos("autostart", "off")
+check("autostart turns off", "sign-in: off" in recallos("autostart").stdout)
+
 for name in ("chrome", "msedge", "notepad"):
     subprocess.run(["taskkill", "/F", "/IM", f"{name}.exe"], capture_output=True)
 link.unlink()

@@ -43,9 +43,11 @@ ollama pull llama3.2:3b
 ollama pull moondream
 .venv\Scripts\recallos doctor
 .venv\Scripts\recallos start
+.venv\Scripts\recallos autostart on    # optional: start at every sign-in
 ```
 
-Type `.venv\Scripts\recallos` wherever this page says `recallos`.
+Type `.venv\Scripts\recallos` wherever this page says `recallos`. If you move or delete the folder, run
+`autostart off` first, and `autostart on` again from the new place.
 
 **macOS and Linux**:
 
@@ -72,6 +74,7 @@ not allow background screenshots.
 | Command | |
 | --- | --- |
 | `recallos start` / `stop` / `status` | Record in the background |
+| `recallos autostart on` / `off` | Start recording when you sign in (Windows) |
 | `recallos pause 30m` / `resume` | Take a break |
 | `recallos search invoice last week` | Find moments; add `--open` to open the best one |
 | `recallos ask "..."` | Get an answer with sources; add `--open` to open the first one |
