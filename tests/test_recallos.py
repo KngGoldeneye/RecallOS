@@ -542,6 +542,10 @@ def test_link_target_ignores_garbage():
     ("Page - Microsoft Edge (InPrivate)", "Page - [InPrivate] - Edge", False, "private"),
     ("Seite - Google Chrome (Inkognito)", "Seite - Google Chrome", False, "private"),
     ("Google Chrome\uff08\u30b7\u30fc\u30af\u30ec\u30c3\u30c8\uff09", "x", False, "private"),
+    ("Page \u200f- Microsoft Edge\u200f (InPrivate)", "x", False, "private"),  # Hebrew
+    # Lithuanian
+    ("\u201ePage\u2013 \u201eGoogle Chrome\u201c\u201c (Inkognito)", "x", False, "private"),
+    ("Page \u2013 \u201eMicrosoft Edge\u201c", "x", False, "normal"),
     ("Page - Google Chrome (Guest)", "Page - Google Chrome", False, "private"),
     ("Page - Google Chrome", "Page - Google Chrome", False, "normal"),
     ("Page - Microsoft Edge", "Page and 2 more pages - Work - Edge", False, "normal"),
@@ -605,6 +609,9 @@ def test_page_titles():
     assert history.page_titles("A - B - Google Chrome") == ["A - B", "A"]
     assert "Page" in history.page_titles("Page and 3 more pages - Personal - Microsoft\u200b Edge")
     assert history.page_titles("Page — Mozilla Firefox") == ["Page"]
+    assert "Page" in history.page_titles("Page: Microsoft Edge")  # Russian
+    assert "Page" in history.page_titles("Page\u2013 \u201eGoogle Chrome\u201c")  # Lithuanian
+    assert history.page_titles("Chrome tips: speed") == []
 
 
 def test_url_from_text():

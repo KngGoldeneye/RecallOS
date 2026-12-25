@@ -8,8 +8,9 @@ on:
     branches: ["**"]
     paths:
       - packaging/**
-      - recallos/__init__.py
-      - recallos/launch.py
+      - recallos/**
+      - pyproject.toml
+      - tests/windows_*.py
       - .github/workflows/release.yml
 permissions:
   contents: read
