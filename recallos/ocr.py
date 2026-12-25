@@ -23,7 +23,8 @@ def engine(choice: str) -> str:
             return "apple"
         except ImportError:
             pass
-    if sys.platform == "win32":
+    # Windows OCR is the fallback: it misreads codes, for example "seat 21A" as "seat 2 IA".
+    if sys.platform == "win32" and not tesseract_path():
         try:
             _windows_engine()
             return "windows"

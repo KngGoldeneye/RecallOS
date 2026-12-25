@@ -78,21 +78,20 @@ def search(cfg, store, query: str, limit: int = 10, app: str | None = None) -> R
     else:  # only a time ("what was I doing yesterday?")
         ids = store.recent(pool, start, end, app)
 
-    hits, seen = [], set()
+    pages: dict[tuple, list] = {}  # many captures show the same page: give one hit for each
     for cid in ids:
-        row = store.get(cid)
-        if row is None:
-            continue
-        # Many captures show the same page: keep the best one of each.
-        key = (row["app"], row["url"] or row["file_path"] or row["title"])
-        if key in seen:
-            continue
-        seen.add(key)
+        if row := store.get(cid):
+            key = (row["app"], row["url"] or row["file_path"] or row["title"])
+            pages.setdefault(key, []).append(row)
+    hits = []
+    for rows in list(pages.values())[:limit]:
+        # The best match, but not one taken while the page was still loading.
+        full = max(len(r["text"]) for r in rows)
+        row = next(r for r in rows if len(r["text"]) >= full / 2)
+        cid = row["id"]
         body = "\n".join(x for x in (row["description"], row["text"]) if x)
         hits.append(Hit(
             **{k: row[k] for k in ("id", "ts", "last_ts", "app", "title", "url", "url_source",
                                    "file_path", "shot")},
             excerpt=chunks.get(cid) or _excerpt(body, words)))
-        if len(hits) == limit:
-            break
     return Results(hits, start, end, note)

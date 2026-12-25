@@ -23,14 +23,14 @@ You need Python 3.11+ and [Ollama](https://ollama.com/download).
 
 | System | Also needed |
 | --- | --- |
-| Windows 10 or 11 | Nothing: Windows' own OCR reads the text |
+| Windows 10 or 11 | [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki), recommended (see below) |
 | macOS | Nothing: Apple Vision reads the text |
 | Linux (X11) | `sudo apt install tesseract-ocr xdotool` |
 
 **Windows**, in PowerShell (open a new window after the first line, so the programs are found):
 
 ```powershell
-winget install Python.Python.3.13 Git.Git Ollama.Ollama
+winget install Python.Python.3.13 Git.Git Ollama.Ollama UB-Mannheim.TesseractOCR
 ```
 
 ```powershell
@@ -40,7 +40,7 @@ py -m venv .venv
 .venv\Scripts\pip install .
 ollama pull nomic-embed-text
 ollama pull llama3.2:3b
-ollama pull moondream
+ollama pull qwen3-vl:2b-instruct
 .venv\Scripts\recallos doctor
 .venv\Scripts\recallos start
 .venv\Scripts\recallos autostart on    # optional: start at every sign-in
@@ -48,6 +48,12 @@ ollama pull moondream
 
 Type `.venv\Scripts\recallos` wherever this page says `recallos`. If you move or delete the folder, run
 `autostart off` first, and `autostart on` again from the new place.
+
+RecallOS finds Tesseract by itself. Without it, Windows' own OCR is used, which often misreads codes
+and numbers ("seat 21A" as "seat 2 IA"), and then answers are wrong too.
+
+Descriptions of pictures take about a minute each without a graphics card and keep the processor busy
+meanwhile. To do without them, set `vision = "off"` in `%USERPROFILE%\.recallos\config.toml`.
 
 **macOS and Linux**:
 
@@ -57,7 +63,7 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install .
 ollama pull nomic-embed-text    # search by meaning
 ollama pull llama3.2:3b         # answers
-ollama pull moondream           # descriptions of screens with little text (optional)
+ollama pull qwen3-vl:2b-instruct    # descriptions of screens with little text (optional)
 recallos doctor                 # says what is missing
 ```
 
@@ -65,7 +71,8 @@ recallos doctor                 # says what is missing
 Grant all three: they provide the picture, the active window and the browser's URL.
 
 **Status:** every push is tested on a real Windows desktop with Chrome, Edge and Notepad
-(`tests/windows_desktop.py`), though without Ollama. Linux/X11 was tested end to end with Chrome and
+(`tests/windows_desktop.py`). Changes to the parts that use models are also tested there with a real
+Ollama (`tests/windows_ollama.py`). Linux/X11 was tested end to end with Chrome and
 Ollama. The macOS part is written but has not been run yet. Wayland is not supported, because it does
 not allow background screenshots.
 
@@ -91,7 +98,7 @@ Ollama is back.
 2. **Context** (`context.py`, `history.py`): records the app, window title, file and URL. On macOS
    the browser gives the URL; elsewhere it is looked up in the browser's local history. On Windows,
    a file's path comes from the program's command line or the list of recently opened files.
-3. **Read** (`ocr.py`): Windows OCR, Apple Vision or Tesseract. A vision model describes screens with
+3. **Read** (`ocr.py`): Tesseract, Apple Vision or Windows OCR. A vision model describes screens with
    little text.
 4. **Index** (`db.py`): one SQLite file with a keyword index (FTS5) and vectors (sqlite-vec).
 5. **Search** (`search.py`, `timeparse.py`): time filter, then keyword and vector results merged.

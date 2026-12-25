@@ -31,6 +31,9 @@ def problems(cfg) -> tuple[list[str], list[str]]:
             fatal.append("no display found (DISPLAY is not set)")
         if not shutil.which("xdotool"):
             fatal.append("xdotool is not installed; it is needed to see which window is active")
+    if ocr.engine(cfg.ocr) == "windows":
+        minor.append("using Windows' own OCR, which often misreads codes and numbers; for better"
+                     " text: winget install UB-Mannheim.TesseractOCR")
     store = _store(cfg)
     if not store.has_vec:
         minor.append("this Python cannot load SQLite extensions: keyword search only"
