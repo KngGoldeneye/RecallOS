@@ -9,6 +9,9 @@ from pathlib import Path
 
 from PIL import Image
 
+# A 4K screen full of text takes over a minute, and several times that on a slow computer.
+TIMEOUT = 900
+
 
 class OcrError(Exception):
     pass
@@ -94,9 +97,10 @@ def _tesseract(image: Image.Image, language: str) -> str:
     try:
         done = subprocess.run(
             [exe, "stdin", "stdout", "-l", language],
-            input=png_bytes(image), capture_output=True, timeout=120,
+            input=png_bytes(image), capture_output=True, timeout=TIMEOUT,
             env={**os.environ, "OMP_THREAD_LIMIT": "1"},  # stay light in the background
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
         )
     except subprocess.TimeoutExpired as e:
         raise OcrError("Tesseract timed out") from e

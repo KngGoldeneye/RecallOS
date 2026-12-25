@@ -1,5 +1,6 @@
 """Background capture: one thread watches the screen, another reads and indexes captures."""
 
+import hashlib
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ log = logging.getLogger("recallos")
 
 GAP = 120           # a pause this long (sleep, exclusion, stop) always starts a new capture
 HISTORY_DELAY = 20  # browsers write their history to disk every ~10 seconds
+HISTORY_LIMIT = 70  # a page that is not in the history by then may be a private one
 SPARSE_TEXT = 400   # characters; below this, "auto" asks the vision model. Tabs, menus and a
                     # taskbar alone can be 200 to 300.
 
@@ -170,6 +172,8 @@ class Capturer:
             return None
         if context.hidden_areas(self.cfg) != hidden:
             return None  # a private window appeared or moved meanwhile
+        if shot.image.getbbox() is None:
+            return None  # all black, as while a monitor is being connected
         front = front_area(shot, frame)
         image = black_out(shot.image, shot.origin, hidden)
 
@@ -189,11 +193,12 @@ class Capturer:
         name = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{time.time_ns() % 10**9:09}"
         path = self.cfg.shots / f"{name}.webp"
         # Very wide multi-monitor desktops can exceed WebP's size limit.
-        areas = [front, *shot.areas] if front else shot.areas
+        areas = with_digests(
+            image, [front, *shot.areas] if front else shot.areas, front is not None)
         if max(image.size) > 16383:
             width = image.width
             image.thumbnail((16383, 16383))
-            areas = [tuple(v * image.width / width for v in a) for a in areas]
+            areas = [(*(v * image.width / width for v in a[:5]), a[5]) for a in areas]
         image.save(path, "WEBP", quality=80, method=2)
         path.chmod(0o600)
         self.last_id = self.store.add_capture(now, path.name, ctx, areas, front is not None)
@@ -219,21 +224,33 @@ def chunk(text: str, size: int = 1000, overlap: int = 150) -> list[str]:
     return chunks
 
 
-def parts(image: Image.Image, row):
-    """The areas of a saved screenshot to read one by one, each with its scaling.
+def split(image: Image.Image, areas, front_known: bool):
+    """The picture of each area, to be read one by one.
 
     The active window comes first, if it is known, then the monitors without it. In one piece, OCR
     mixes up the lines of windows that overlap, and of monitors with different scaling.
     """
+    for number, area in enumerate(areas):
+        box = [round(v) for v in area[:4]]
+        yield image.crop(box)
+        if number == 0 and front_known:
+            image = image.copy()
+            image.paste((128, 128, 128), box)
+
+
+def with_digests(image: Image.Image, areas, front_known: bool) -> list:
+    """Add a fingerprint of its content to each area, to recognise what did not change."""
+    return [(*area, hashlib.blake2b(part.tobytes(), digest_size=16).hexdigest())
+            for area, part in zip(areas, split(image, areas, front_known), strict=True)]
+
+
+def parts(image: Image.Image, row):
+    """The areas of a saved screenshot as (picture, scaling, fingerprint or '')."""
     areas = json.loads(row["areas"] or "[]")
     if not areas:  # saved by an older version
         areas = [(0, 0, *image.size, 1.0 if image.width <= 2000 else 2.0)]
-    for number, (*box, scale) in enumerate(areas):
-        box = [round(v) for v in box]
-        yield image.crop(box), scale
-        if number == 0 and row["front_known"]:
-            image = image.copy()
-            image.paste((128, 128, 128), box)
+    for area, part in zip(areas, split(image, areas, row["front_known"]), strict=True):
+        yield part, area[4], area[5] if len(area) > 5 else ""
 
 
 class Indexer:
@@ -247,6 +264,8 @@ class Indexer:
         self.ollama = Ollama(cfg.ollama_url)
         self.skip: set[int] = set()      # captures whose text could not be read in this run
         self.retry: set[int] = set()     # captures the models failed on; tried again later
+        self.known_texts: dict[str, str] = {}  # by fingerprint of the picture
+        self.history_wait: dict[int, float] = {}  # when to look for a page again
         self.models_wait = 0.0
         self.warned = False
         self.last_error = ""
@@ -264,13 +283,20 @@ class Indexer:
     def _read_one(self, wait: bool) -> bool:
         for row in self._next("stage = 0", self.skip):
             needs_history = not row["url"] and history.is_browser(row["app"])
-            if wait and needs_history and time.time() - row["ts"] < HISTORY_DELAY:
+            age = time.time() - row["ts"]
+            if wait and needs_history and (
+                age < HISTORY_DELAY or time.time() < self.history_wait.get(row["id"], 0)
+            ):
                 continue
             url, source = row["url"], row["url_source"]
             if needs_history and (url := history.lookup(row["app"], row["title"])):
                 source = "history"
             # Decide this before reading the text: it may be an incognito window.
             unverified = not url and history.hides_private(row["app"])
+            if wait and needs_history and not url and age < HISTORY_LIMIT:
+                self.history_wait[row["id"]] = time.time() + 10
+                continue
+            self.history_wait.pop(row["id"], None)
             if context.url_excluded(url, self.cfg) or (
                 unverified and not self.cfg.keep_unverified_pages
             ):
@@ -283,8 +309,7 @@ class Indexer:
             try:
                 with Image.open(self.cfg.shots / row["shot"]) as image:
                     image = image.convert("RGB")
-                    texts = [ocr.read(part, self.cfg.ocr, self.cfg.ocr_language, scale)
-                             for part, scale in parts(image, row)]
+                    texts = [self._read_area(*part) for part in parts(image, row)]
             except (OSError, UnidentifiedImageError, ocr.OcrError) as e:
                 log.error("capture %d could not be read: %s", row["id"], e)
                 self.skip.add(row["id"])
@@ -298,6 +323,17 @@ class Indexer:
                 self.store.set_text(row["id"], text, url, source, len(texts[0]))
             return True
         return False
+
+    def _read_area(self, picture: Image.Image, scale: float, digest: str) -> str:
+        """The text in one area. Mostly only one window changes, so the rest is read only once."""
+        text = self.known_texts.pop(digest, None) if digest else None
+        if text is None:
+            text = ocr.read(picture, self.cfg.ocr, self.cfg.ocr_language, scale)
+        if digest:
+            self.known_texts[digest] = text  # the most recently used one is last
+            if len(self.known_texts) > 30:
+                del self.known_texts[next(iter(self.known_texts))]
+        return text
 
     def _model_step(self) -> bool:
         if time.time() < self.models_wait:

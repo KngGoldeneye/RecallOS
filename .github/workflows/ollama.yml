@@ -4,7 +4,9 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - recallos/context.py
       - recallos/daemon.py
+      - recallos/history.py
       - recallos/ocr.py
       - recallos/ollama.py
       - recallos/rag.py

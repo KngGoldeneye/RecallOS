@@ -4,6 +4,7 @@ On Linux and Windows a browser does not tell other programs its URL. Its window 
 page title, though, so the exact URL can be looked up in the browser's own local history.
 """
 
+import logging
 import os
 import re
 import shutil
@@ -12,6 +13,8 @@ import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
+
+log = logging.getLogger("recallos")
 
 # word in the app name -> (kind, folders under the per-user config folder)
 _BROWSERS = {
@@ -80,7 +83,12 @@ def lookup(app: str, window_title: str) -> str:
            if kind == "chromium" else
            "SELECT url FROM moz_places WHERE title = ? ORDER BY last_visit_date DESC LIMIT 1")
     try:
-        for path in _files(kind, folders):
+        paths = _files(kind, folders)
+    except OSError as e:
+        log.info("the browser's history could not be found: %r", e)
+        return ""
+    for path in paths:
+        try:
             # The browser keeps its database locked, so read a short-lived private copy.
             with tempfile.TemporaryDirectory(prefix="recallos-") as tmp:
                 copy = Path(tmp) / "history.db"
@@ -94,8 +102,9 @@ def lookup(app: str, window_title: str) -> str:
                         row = con.execute(sql, (title,)).fetchone()
                         if row and row[0].startswith(("http://", "https://")):
                             return row[0]
-    except (OSError, sqlite3.Error):
-        pass
+        except (OSError, sqlite3.Error) as e:
+            # It happens while the browser is writing. The caller tries again.
+            log.info("the browser's history could not be read: %r", e)
     return ""
 
 
