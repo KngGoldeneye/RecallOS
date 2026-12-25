@@ -73,10 +73,25 @@ def paused(home: Path) -> bool:
 
 # --- capture ---
 
-def grab() -> Image.Image:
+def grab() -> tuple[Image.Image, tuple[int, int]]:
+    """A picture of all monitors, and the screen position of its top left corner."""
     with mss.mss() as screen:
-        shot = screen.grab(screen.monitors[0])  # 0 = all monitors together
-        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        area = screen.monitors[0]  # 0 = all monitors together
+        shot = screen.grab(area)
+        image = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        return image, (area["left"], area["top"])
+
+
+def black_out(image: Image.Image, origin: tuple[int, int], steps) -> Image.Image:
+    """Apply context.hidden_areas(): cover private windows, then uncover the active one."""
+    result = image.copy()
+    whole = (0, 0, *image.size)
+    for (left, top, right, bottom), black in steps:
+        box = (max(left - origin[0], 0), max(top - origin[1], 0),
+               min(right - origin[0], whole[2]), min(bottom - origin[1], whole[3]))
+        if box[0] < box[2] and box[1] < box[3]:
+            result.paste((0, 0, 0) if black else image.crop(box), box)
+    return result
 
 
 def thumbnail(image: Image.Image) -> Image.Image:
@@ -103,11 +118,15 @@ class Capturer:
         ctx = context.current()
         if context.excluded(ctx, self.cfg):
             return None
-        image = grab()
+        hidden = context.hidden_areas(self.cfg)
+        image, origin = grab()
         # The user may have switched to an excluded window while the picture was taken.
         after = context.current()
         if (after.app, after.title) != (ctx.app, ctx.title):
             return None
+        if context.hidden_areas(self.cfg) != hidden:
+            return None  # a private window appeared or moved meanwhile
+        image = black_out(image, origin, hidden)
 
         now = time.time()
         thumb = thumbnail(image)

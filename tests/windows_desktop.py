@@ -21,7 +21,7 @@ PAGES = {
     "secret": ("Surprise party", "zanzibar incognito"),
     "secret2": ("Surprise gift", "zanzibar inprivate"),
 }
-root = Path(tempfile.mkdtemp())
+root = Path(tempfile.mkdtemp()).resolve()
 os.environ["RECALLOS_HOME"] = str(root / "home")
 failures = []
 
@@ -54,7 +54,6 @@ web.mkdir()
 for name, (title, text) in PAGES.items():
     (web / f"{name}.html").write_text(f"<title>{title}</title><h1>{title}</h1><p>{text}</p>")
 handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=web)
-handler.log_message = lambda *a: None
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -71,7 +70,8 @@ subprocess.run(["powershell", "-NoProfile", "-Command",
 
 from recallos import context  # noqa: E402
 
-check("recent file is found", context._recent_file("travel-plan.txt - Notepad") == str(recent))
+found = context._recent_file("travel-plan.txt - Notepad")
+check("recent file is found", found == str(recent), (found, str(recent)))
 
 recallos("doctor")
 check("starts", recallos("start").returncode == 0)
@@ -79,17 +79,20 @@ chrome = program("Google", "Chrome", "Application", "chrome.exe")
 edge = program("Microsoft", "Edge", "Application", "msedge.exe")
 url = "http://127.0.0.1:8123/"
 quiet = ["--no-first-run", "--no-default-browser-check", "--window-size=1000,700"]
-for command in (
-    [chrome, *quiet, url + "audio.html"],
-    [chrome, *quiet, "--incognito", url + "secret.html"],
-    [edge, *quiet, "--inprivate", url + "secret2.html"],
-    ["notepad.exe", str(document)],
+for title, *command in (
+    ["wavekit", chrome, *quiet, url + "audio.html"],
+    ["Surprise party", chrome, *quiet, "--incognito", url + "secret.html"],
+    ["Surprise gift", edge, *quiet, "--inprivate", url + "secret2.html"],
+    ["shopping-list", "notepad.exe", str(document)],
 ):
     subprocess.Popen(command)
-    for _ in range(4):
-        time.sleep(2)
+    for _ in range(20):
+        time.sleep(1)
         now = context.current()
-        print("front window:", now, flush=True)
+        if now.title.startswith(title):
+            break
+    print("front window:", now, flush=True)
+    time.sleep(7)
 time.sleep(26)  # browsers save their history with a delay
 check("runs", "recording" in recallos("status").stdout)
 check("stops", recallos("stop").returncode == 0)
@@ -107,7 +110,11 @@ con.close()
 for r in rows:
     print(r)
 if rows:
-    print("screen:", Image.open(home / "shots" / rows[0]["shot"]).size)
+    from recallos import ocr
+    for r in rows:
+        image = Image.open(home / "shots" / r["shot"])
+        print(r["id"], image.size, "at double size:", ocr.read(
+            image.resize((image.width * 2, image.height * 2), Image.LANCZOS))[:1500])
 page = [r for r in rows if r["url"] == url + "audio.html"]
 check("page has its exact URL", any(r["url_source"] == "history" for r in page), rows)
 check("page text is read", any("pitch detection" in r["text"] for r in page), page)

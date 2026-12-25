@@ -123,7 +123,7 @@ def test_reset_embeddings_allows_another_dimension(store):
 def screen(monkeypatch):
     state = {"ctx": Context(app="editor", title="a"), "image": Image.new("RGB", (640, 360))}
     monkeypatch.setattr(context, "current", lambda: state["ctx"])
-    monkeypatch.setattr(daemon, "grab", lambda: state["image"])
+    monkeypatch.setattr(daemon, "grab", lambda: (state["image"], (0, 0)))
     return state
 
 
@@ -150,6 +150,27 @@ def test_private_windows_are_not_saved(cfg, store, screen, ctx):
     screen["ctx"] = ctx
     assert daemon.Capturer(cfg, store).tick() is None
     assert list(cfg.shots.iterdir()) == []
+
+
+def test_black_out_private_windows_around_the_active_one():
+    white = Image.new("RGB", (100, 100), "white")
+    # The second monitor is left of the main one, so the picture starts at -50.
+    out = daemon.black_out(white, (-50, 0), [
+        ((-50, 0, 10, 100), True), ((0, 0, 50, 50), False), ((40, 40, 500, 500), True)])
+    dark = {p: out.getpixel(p) == (0, 0, 0) for p in [(10, 10), (55, 10), (55, 80), (95, 45)]}
+    assert dark == {(10, 10): True, (55, 10): False, (55, 80): True, (95, 45): True}
+    assert out.getpixel((80, 80)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize("app, title, hide", [
+    ("chrome.exe", "Page - Google Chrome", True),  # might be incognito
+    ("firefox.exe", "Page \u2014 Mozilla Firefox Private Browsing", True),
+    ("firefox.exe", "Page \u2014 Mozilla Firefox", False),
+    ("1Password.exe", "", True),
+    ("notepad.exe", "a.txt - Notepad", False),
+])
+def test_background_windows_to_hide(cfg, app, title, hide):
+    assert context._hide_in_background(Context(app=app, title=title), cfg) is hide
 
 
 def test_switch_to_private_window_during_capture(cfg, store, screen, monkeypatch):

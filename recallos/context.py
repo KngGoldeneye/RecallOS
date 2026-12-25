@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from . import history
+
 
 @dataclass(frozen=True)
 class Context:
@@ -58,7 +60,8 @@ def _path_in_title(title: str) -> str:
     for match in re.finditer(r"(?:~?/|[A-Za-z]:\\)[^\0]*", title):
         text = re.split(r" [-–—|] ", match.group())[0].rstrip(" *)]")
         path = Path(text).expanduser()
-        if path.is_file():
+        # Terminals show the path of the program they run, which is not a document.
+        if path.suffix and path.suffix.lower() != ".exe" and path.is_file():
             return str(path)
     return ""
 
@@ -141,24 +144,32 @@ def _x11() -> Context:
 
 # --- Windows ---
 
-def _windows() -> Context:
+def _win32():
+    """user32, kernel32 and dwmapi with the types that 64-bit handles need."""
     import ctypes
     from ctypes import wintypes
 
-    user32 = ctypes.WinDLL("user32")
-    kernel32 = ctypes.WinDLL("kernel32")
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    dwmapi = ctypes.WinDLL("dwmapi")
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.QueryFullProcessImageNameW.argtypes = [
         wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    dwmapi.DwmGetWindowAttribute.argtypes = [
+        wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    return user32, kernel32, dwmapi
 
-    window = user32.GetForegroundWindow()
-    if not window:
-        return Context()
+
+def _describe_window(window, with_file: bool) -> Context:
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32, _ = _win32()
     buffer = ctypes.create_unicode_buffer(1024)
     user32.GetWindowTextW(window, buffer, 1024)
     title = " ".join(buffer.value.split())
@@ -170,11 +181,69 @@ def _windows() -> Context:
         size = wintypes.DWORD(1024)
         if kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
             app_path = buffer.value
-        file_path = _file_argument(handle, title)
+        if with_file:
+            file_path = _file_argument(handle, title)
         kernel32.CloseHandle(handle)
-    app = Path(app_path).name
-    file_path = _path_in_title(title) or file_path or _recent_file(title)
-    return Context(app, title, file_path=file_path, app_path=app_path)
+    if with_file:
+        file_path = _path_in_title(title) or file_path or _recent_file(title)
+    return Context(Path(app_path).name, title, file_path=file_path, app_path=app_path)
+
+
+def _windows() -> Context:
+    window = _win32()[0].GetForegroundWindow()
+    return _describe_window(window, with_file=True) if window else Context()
+
+
+def hidden_areas(cfg) -> list[tuple[tuple[int, int, int, int], bool]]:
+    """Which screen areas to black out, as steps of (rectangle, black?) to apply in order.
+
+    Private windows can be visible beside or behind the active one. Only Windows tells where
+    other windows are; elsewhere this is empty.
+    """
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32, _, dwmapi = _win32()
+    windows = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(window, _):
+        windows.append(window)
+        return True
+
+    user32.EnumWindows(visit, 0)  # front to back
+    active = user32.GetForegroundWindow()
+    steps = []
+    for window in windows:
+        if not user32.IsWindowVisible(window) or user32.IsIconic(window):
+            continue
+        cloaked, rect = wintypes.DWORD(), wintypes.RECT()
+        dwmapi.DwmGetWindowAttribute(window, 14, ctypes.byref(cloaked), 4)  # on another desktop
+        if cloaked.value or dwmapi.DwmGetWindowAttribute(  # 9 = visible frame, without shadow
+                window, 9, ctypes.byref(rect), ctypes.sizeof(rect)):
+            continue
+        box = (rect.left, rect.top, rect.right, rect.bottom)
+        if box[0] >= box[2] or box[1] >= box[3]:
+            continue
+        if window == active:
+            steps.append((box, False))
+        elif _hide_in_background(_describe_window(window, with_file=False), cfg):
+            steps.append((box, True))
+    # Paint back to front, so the active window covers what is behind it. Other windows do not
+    # uncover anything: an invisible overlay would otherwise reveal a private window below it.
+    steps.reverse()
+    return steps if any(black for _, black in steps) else []
+
+
+def _hide_in_background(ctx: Context, cfg) -> bool:
+    if not (ctx.app or ctx.title):
+        return False  # system surfaces without a name
+    # A background browser window cannot be checked against the history afterwards, as only the
+    # active window is recorded. It is captured when it becomes the active one.
+    return excluded(ctx, cfg) or (
+        history.hides_private(ctx.app) and not cfg.keep_unverified_pages)
 
 
 def _title_names(title: str, path: Path) -> bool:
