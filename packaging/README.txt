@@ -45,3 +45,4 @@ REMOVE
    not want to keep them. They are not encrypted.
 
 Source and privacy details: https://github.com/KngGoldeneye/RecallOS
+License: MIT, see LICENSE.txt

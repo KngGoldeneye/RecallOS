@@ -151,3 +151,8 @@ pytest && ruff check .
 
 To make a release, change `__version__` in `recallos/__init__.py` and push a tag such as `v0.1.0`. The
 `release` workflow builds the Windows zip, tests it and adds it to a draft release to publish.
+
+## License
+
+[MIT](LICENSE). The Windows zip also contains other open-source components; their licenses are in its
+`THIRD-PARTY-LICENSES.txt`.

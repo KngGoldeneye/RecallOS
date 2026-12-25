@@ -31,6 +31,7 @@ jobs:
           pyinstaller --noconfirm packaging/recallos.spec
           if ($LASTEXITCODE) { throw "build failed" }
           Copy-Item packaging/README.txt dist/RecallOS/
+          Copy-Item LICENSE dist/RecallOS/LICENSE.txt
           python packaging/licenses.py dist/RecallOS/THIRD-PARTY-LICENSES.txt
           if ($LASTEXITCODE) { throw "licenses failed" }
           $zip = "RecallOS-$version-windows-x64.zip"
