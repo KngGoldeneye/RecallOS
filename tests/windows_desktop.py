@@ -92,8 +92,11 @@ for title, *command in (
             break
     print("front window:", now, flush=True)
     time.sleep(7)
-time.sleep(26)  # browsers save their history with a delay
 check("runs", "recording" in recallos("status").stdout)
+for _ in range(20):  # a page is looked up in the browser's history for about a minute
+    time.sleep(6)
+    if " 0 for OCR" in recallos("status").stdout:
+        break
 check("stops", recallos("stop").returncode == 0)
 
 # Start at sign-in: run the registered command the way Windows does, from another folder.

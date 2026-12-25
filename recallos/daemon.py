@@ -22,6 +22,7 @@ log = logging.getLogger("recallos")
 
 GAP = 120           # a pause this long (sleep, exclusion, stop) always starts a new capture
 HISTORY_DELAY = 20  # browsers write their history to disk every ~10 seconds
+HISTORY_LIMIT = 70  # a page that is not in the history by then may be a private one
 SPARSE_TEXT = 400   # characters; below this, "auto" asks the vision model. Tabs, menus and a
                     # taskbar alone can be 200 to 300.
 
@@ -171,6 +172,8 @@ class Capturer:
             return None
         if context.hidden_areas(self.cfg) != hidden:
             return None  # a private window appeared or moved meanwhile
+        if shot.image.getbbox() is None:
+            return None  # all black, as while a monitor is being connected
         front = front_area(shot, frame)
         image = black_out(shot.image, shot.origin, hidden)
 
@@ -262,6 +265,7 @@ class Indexer:
         self.skip: set[int] = set()      # captures whose text could not be read in this run
         self.retry: set[int] = set()     # captures the models failed on; tried again later
         self.known_texts: dict[str, str] = {}  # by fingerprint of the picture
+        self.history_wait: dict[int, float] = {}  # when to look for a page again
         self.models_wait = 0.0
         self.warned = False
         self.last_error = ""
@@ -279,13 +283,20 @@ class Indexer:
     def _read_one(self, wait: bool) -> bool:
         for row in self._next("stage = 0", self.skip):
             needs_history = not row["url"] and history.is_browser(row["app"])
-            if wait and needs_history and time.time() - row["ts"] < HISTORY_DELAY:
+            age = time.time() - row["ts"]
+            if wait and needs_history and (
+                age < HISTORY_DELAY or time.time() < self.history_wait.get(row["id"], 0)
+            ):
                 continue
             url, source = row["url"], row["url_source"]
             if needs_history and (url := history.lookup(row["app"], row["title"])):
                 source = "history"
             # Decide this before reading the text: it may be an incognito window.
             unverified = not url and history.hides_private(row["app"])
+            if wait and needs_history and not url and age < HISTORY_LIMIT:
+                self.history_wait[row["id"]] = time.time() + 10
+                continue
+            self.history_wait.pop(row["id"], None)
             if context.url_excluded(url, self.cfg) or (
                 unverified and not self.cfg.keep_unverified_pages
             ):

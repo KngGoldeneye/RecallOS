@@ -137,7 +137,7 @@ def test_reset_embeddings_allows_another_dimension(store):
 
 @pytest.fixture
 def screen(monkeypatch):
-    state = {"ctx": Context(app="editor", title="a"), "image": Image.new("RGB", (640, 360)),
+    state = {"ctx": Context(app="editor", title="a"), "image": Image.new("RGB", (640, 360), "navy"),
              "areas": [(0, 0, 640, 360, 1.0)]}
     monkeypatch.setattr(context, "current", lambda: state["ctx"])
     monkeypatch.setattr(daemon, "grab", lambda: daemon.Shot(
@@ -171,7 +171,7 @@ def test_private_windows_are_not_saved(cfg, store, screen, ctx):
 
 
 def test_small_change_on_one_of_several_monitors(cfg, store, screen):
-    screen["image"] = Image.new("RGB", (4 * 640, 360))
+    screen["image"] = Image.new("RGB", (4 * 640, 360), "navy")
     screen["areas"] = [(i * 640, 0, (i + 1) * 640, 360, 1.0) for i in range(4)]
     c = daemon.Capturer(cfg, store)
     assert c.tick() and not c.tick()
@@ -326,6 +326,37 @@ def test_incognito_window_is_discarded_unread(cfg, store, monkeypatch):
     cid = store.add_capture(1.0, "a.webp", Context(app="chrome", title="B - Google Chrome"))
     assert daemon.Indexer(cfg, store).step()
     assert store.get(cid) is None and not (cfg.shots / "a.webp").exists()
+
+
+def test_page_that_reaches_the_history_late_is_kept(cfg, store, monkeypatch):
+    now, answers = [1000.0], iter(["", "", "https://a.example/"])
+    monkeypatch.setattr(daemon.time, "time", lambda: now[0])
+    monkeypatch.setattr(history, "lookup", lambda *a: next(answers))
+    monkeypatch.setattr(daemon.ocr, "read", lambda *a: "text")
+    Image.new("RGB", (8, 8)).save(cfg.shots / "a.webp")
+    cid = store.add_capture(1000.0, "a.webp", Context(app="chrome", title="B - Google Chrome"))
+    indexer = daemon.Indexer(cfg, store)
+    for now[0], done in ((1010, False), (1021, False), (1025, False), (1032, False), (1043, True)):
+        assert indexer._read_one(True) is done
+    assert store.get(cid)["url"] == "https://a.example/"
+
+
+def test_page_that_is_never_in_the_history_is_deleted(cfg, store, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(daemon.time, "time", lambda: now[0])
+    monkeypatch.setattr(history, "lookup", lambda *a: "")
+    Image.new("RGB", (8, 8)).save(cfg.shots / "a.webp")
+    cid = store.add_capture(1000.0, "a.webp", Context(app="chrome", title="B - Google Chrome"))
+    indexer = daemon.Indexer(cfg, store)
+    now[0] = 1030
+    assert not indexer._read_one(True) and store.get(cid)
+    now[0] = 1071
+    assert indexer._read_one(True) and store.get(cid) is None
+
+
+def test_black_picture_is_not_saved(cfg, store, screen):
+    screen["image"] = Image.new("RGB", (640, 360))
+    assert daemon.Capturer(cfg, store).tick() is None
 
 
 def test_one_failing_capture_does_not_block_the_rest(cfg, store, monkeypatch):

@@ -110,6 +110,8 @@ move("Trip details", 1200, 100, 1500, 900)
 time.sleep(9)
 check("unplugged", plug(False), monitors())
 time.sleep(7)
+user32.ShowWindow(find("Surprise gift"), 4)  # Windows minimised it; 4 = show, do not activate
+move("Surprise gift", 200, 150, 780, 550)
 print("after unplugging:", frame("Trip details"), frame("Surprise gift"), flush=True)
 subprocess.Popen([*chrome, url + "after"])
 move("After unplugging", 30, 30, 700, 500)
@@ -134,7 +136,7 @@ document = root / "still-alive.txt"
 document.write_text("Buy oranges and cinnamon")
 subprocess.Popen(["notepad.exe", str(document)])
 check("last window opens", wait(lambda: find("still-alive"), 30))
-time.sleep(26)  # browsers save their history with a delay
+time.sleep(30)  # browsers save their history with a delay
 
 check("still recording", "recording" in recallos("status").stdout)
 check("everything is read", wait(
@@ -145,11 +147,13 @@ print(log)
 check("no errors in the log", "ERROR" not in log and "Traceback" not in log, log)
 close_programs()
 for r in captures():
-    print(r["id"], r["title"], [a[:5] for a in json.loads(r["areas"])],
+    with Image.open(home / "shots" / r["shot"]) as image:
+        print(r["id"], "all black" if image.convert("L").getextrema()[1] < 8 else "", r["url"])
+    print("  ", r["title"], [a[:5] for a in json.loads(r["areas"])],
           r["text"].replace("\n", " | ")[:250])
 
-check("before: 4K window is read", "Gate B12, seat 21A" in text_of("Trip details"),
-      text_of("Trip details"))
+trips = [r["text"] for r in captures() if r["title"].startswith("Trip details")]
+check("before: 4K window is read", any("Gate B12, seat 21A" in t for t in trips), trips)
 check("unplugged: window is read", "Locker 4F opens with 7731" in text_of("After unplugging"),
       text_of("After unplugging"))
 check("plugged in again: window is read", "Train R47 leaves at 18:52" in text_of("Plugged in"),
@@ -163,11 +167,8 @@ alone = last("After unplugging")
 if alone["shot"]:
     with Image.open(home / "shots" / alone["shot"]) as image:
         private, active = places
-        if image.width == 1024 and private[0] < 1024:
-            box = (max(private[0], 0), max(private[1], 0), min(private[2], 1024),
-                   min(private[3], 768))
-            dark = dark_share(image, box, [active])
-            check("private window that was moved by Windows is black", dark > 0.999, dark)
+        dark = dark_share(image, private, [active])
+        check("private window on the monitor that is left is black", dark > 0.999, dark)
 check("no private text anywhere", not any(
     "zanzibar" in r["text"].lower() or "Surprise" in r["title"] for r in captures()))
 sys.exit(1 if failures else 0)

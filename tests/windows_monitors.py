@@ -85,7 +85,7 @@ second = {"private": frame("Surprise gift"), "active": frame("Timetable"),
           "origin": first["origin"]}
 began = time.time()
 time.sleep(20)  # browsers save their history with a delay
-check("everything is read", wait(lambda: "0 for OCR" in recallos("status").stdout, 60))
+check("everything is read", wait(lambda: "0 for OCR" in recallos("status").stdout, 100))
 print(f"reading took {time.time() - began:.0f} s at most")
 recallos("stop")
 print((home / "daemon.log").read_text(encoding="utf-8"))

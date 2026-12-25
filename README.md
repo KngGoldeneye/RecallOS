@@ -126,7 +126,7 @@ Your captures can contain anything that was on your screen. Please know what is 
   window.
 - On **macOS and Linux**, only the active window is checked. Others visible beside it are captured too.
 - On Linux and Windows, Chrome-type browsers do not reveal that a window is incognito. RecallOS
-  therefore deletes, unread and after about 20 seconds, any page that is not in the browser's
+  therefore deletes, unread and after about a minute, any page that is not in the browser's
   history. A page you have *also* visited normally is not caught by this. Browsers with a custom
   profile folder are never found in history, so their pages are not kept.
 - Safari does not reveal private windows. Exclude Safari or pause if you use them.
