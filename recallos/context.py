@@ -151,7 +151,8 @@ def _win32():
 
     user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
     dwmapi = ctypes.WinDLL("dwmapi")
-    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetForegroundWindow.restype = user32.GetAncestor.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
@@ -189,8 +190,17 @@ def _describe_window(window, with_file: bool) -> Context:
     return Context(Path(app_path).name, title, file_path=file_path, app_path=app_path)
 
 
+def _main_window(window):
+    """The window that a dialog or bubble belongs to, or the window itself.
+
+    Such popups take the focus, but it is the page or document behind them that matters.
+    """
+    owner = _win32()[0].GetAncestor(window, 3) if window else None  # 3 = GA_ROOTOWNER
+    return owner if owner and _frame(owner) else window  # some programs have a hidden owner
+
+
 def _windows() -> Context:
-    window = _win32()[0].GetForegroundWindow()
+    window = _main_window(_win32()[0].GetForegroundWindow())
     return _describe_window(window, with_file=True) if window else Context()
 
 
@@ -247,7 +257,7 @@ def active_frame() -> tuple[int, int, int, int] | None:
     """Where the active window is on the screen, if the system tells."""
     if sys.platform != "win32":
         return None
-    window = _win32()[0].GetForegroundWindow()
+    window = _main_window(_win32()[0].GetForegroundWindow())
     return _frame(window) if window else None
 
 
@@ -271,14 +281,14 @@ def hidden_areas(cfg) -> list[tuple[tuple[int, int, int, int], bool]]:
         return True
 
     user32.EnumWindows(visit, 0)  # front to back
-    active = user32.GetForegroundWindow()
+    active = _main_window(user32.GetForegroundWindow())
     steps = []
     for window in windows:
         box = _frame(window)
         if box is None:
             continue
-        if window == active:
-            steps.append((box, False))
+        if _main_window(window) == active:  # the active window or one of its popups
+            steps.append((box, excluded(_describe_window(window, with_file=False), cfg)))
         elif _hide_in_background(_describe_window(window, with_file=False), cfg):
             steps.append((box, True))
     # Paint back to front, so the active window covers what is behind it. Other windows do not

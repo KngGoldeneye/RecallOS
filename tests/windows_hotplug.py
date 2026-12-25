@@ -99,6 +99,7 @@ for percent in (100, 150, 200):
           text[:600])
     check(f"4K at {percent}%: codes are read", "Gate B12, seat 21A" in text, text[:300])
 close_programs()
+# Chrome now shows its "Restore pages?" bubble, a window of its own that takes the focus.
 
 # --- unplug the monitor that the active window is on, while recording ---
 second_monitor(1024, 0, 3840, 2160, 150)
@@ -136,7 +137,7 @@ document = root / "still-alive.txt"
 document.write_text("Buy oranges and cinnamon")
 subprocess.Popen(["notepad.exe", str(document)])
 check("last window opens", wait(lambda: find("still-alive"), 30))
-time.sleep(30)  # browsers save their history with a delay
+time.sleep(20)  # browsers save their history with a delay
 
 check("still recording", "recording" in recallos("status").stdout)
 check("everything is read", wait(
@@ -169,6 +170,8 @@ if alone["shot"]:
         private, active = places
         dark = dark_share(image, private, [active])
         check("private window on the monitor that is left is black", dark > 0.999, dark)
+check("pages behind a bubble keep their title",
+      not any("Restore" in r["title"] for r in captures()), [r["title"] for r in captures()])
 check("no private text anywhere", not any(
     "zanzibar" in r["text"].lower() or "Surprise" in r["title"] for r in captures()))
 sys.exit(1 if failures else 0)
