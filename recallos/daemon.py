@@ -292,12 +292,15 @@ def run(cfg) -> int:
     def index():
         store = Store(cfg.db_path, cfg.shots)
         indexer = Indexer(cfg, store)
-        next_prune = 0.0
+        next_prune = next_sweep = 0.0
         while not stop.is_set():
             try:
                 if time.time() >= next_prune:
                     prune(cfg, store)
                     next_prune = time.time() + 3600
+                if time.time() >= next_sweep:
+                    store.remove_orphans()
+                    next_sweep = time.time() + 300
                 busy = indexer.step()
             except Exception:
                 log.exception("indexing failed; trying again in a minute")

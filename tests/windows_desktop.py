@@ -1,0 +1,122 @@
+"""End-to-end check on a real Windows desktop with real programs. Run by the CI workflow.
+
+It opens Chrome, Edge and Notepad and closes them again, so do not run it on a desktop in use.
+"""
+
+import functools
+import http.server
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from PIL import Image
+
+PAGES = {
+    "audio": ("wavekit: DSP toolkit", "Low-latency filters and pitch detection"),
+    "secret": ("Surprise party", "zanzibar incognito"),
+    "secret2": ("Surprise gift", "zanzibar inprivate"),
+}
+root = Path(tempfile.mkdtemp())
+os.environ["RECALLOS_HOME"] = str(root / "home")
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(f"{'ok  ' if ok else 'FAIL'} {name} {detail}", flush=True)
+    if not ok:
+        failures.append(name)
+        # Shown on the run's summary page.
+        print(f"::error title={name}::{str(detail)[:900]!r}", flush=True)
+
+
+def recallos(*args):
+    done = subprocess.run([sys.executable, "-m", "recallos", *args], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=60)
+    print(f"$ recallos {' '.join(args)}\n{done.stdout}{done.stderr}", flush=True)
+    return done
+
+
+def program(*parts):
+    for base in ("ProgramFiles", "ProgramFiles(x86)"):
+        path = Path(os.environ[base], *parts)
+        if path.exists():
+            return str(path)
+    raise SystemExit(f"{parts} not found")
+
+
+web = root / "web"
+web.mkdir()
+for name, (title, text) in PAGES.items():
+    (web / f"{name}.html").write_text(f"<title>{title}</title><h1>{title}</h1><p>{text}</p>")
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=web)
+handler.log_message = lambda *a: None
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+document = root / "shopping-list.txt"
+document.write_text("Buy oranges and cinnamon")
+recent = root / "travel-plan.txt"
+recent.write_text("Train to Vienna")
+# What Windows does when a file is opened from a file dialog.
+link = Path(os.environ["APPDATA"], "Microsoft/Windows/Recent/travel-plan.txt.lnk")
+subprocess.run(["powershell", "-NoProfile", "-Command",
+                "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:L);"
+                "$s.TargetPath=$env:T;$s.Save()"],
+               env={**os.environ, "L": str(link), "T": str(recent)}, check=True)
+
+from recallos import context  # noqa: E402
+
+check("recent file is found", context._recent_file("travel-plan.txt - Notepad") == str(recent))
+
+recallos("doctor")
+check("starts", recallos("start").returncode == 0)
+chrome = program("Google", "Chrome", "Application", "chrome.exe")
+edge = program("Microsoft", "Edge", "Application", "msedge.exe")
+url = "http://127.0.0.1:8123/"
+quiet = ["--no-first-run", "--no-default-browser-check", "--window-size=1000,700"]
+for command in (
+    [chrome, *quiet, url + "audio.html"],
+    [chrome, *quiet, "--incognito", url + "secret.html"],
+    [edge, *quiet, "--inprivate", url + "secret2.html"],
+    ["notepad.exe", str(document)],
+):
+    subprocess.Popen(command)
+    for _ in range(4):
+        time.sleep(2)
+        now = context.current()
+        print("front window:", now, flush=True)
+time.sleep(26)  # browsers save their history with a delay
+check("runs", "recording" in recallos("status").stdout)
+check("stops", recallos("stop").returncode == 0)
+for name in ("chrome", "msedge", "notepad"):
+    subprocess.run(["taskkill", "/F", "/IM", f"{name}.exe"], capture_output=True)
+link.unlink()
+
+home = root / "home"
+print((home / "daemon.log").read_text())
+con = sqlite3.connect(home / "recall.db")
+con.row_factory = sqlite3.Row
+rows = [dict(r) for r in con.execute(
+    "SELECT id, app, title, url, url_source, file_path, stage, text, shot FROM captures")]
+con.close()
+for r in rows:
+    print(r)
+if rows:
+    print("screen:", Image.open(home / "shots" / rows[0]["shot"]).size)
+page = [r for r in rows if r["url"] == url + "audio.html"]
+check("page has its exact URL", any(r["url_source"] == "history" for r in page), rows)
+check("page text is read", any("pitch detection" in r["text"] for r in page), page)
+note = [r for r in rows if r["title"].endswith("Notepad")]
+check("file has its exact path", any(r["file_path"] == str(document) for r in note), rows)
+check("file text is read", any("cinnamon" in r["text"] for r in note), note)
+check("private windows are not kept",
+      not any("zanzibar" in r["text"] or "Surprise" in r["title"] for r in rows), rows)
+check("search works", url + "audio.html" in recallos("search", "pitch", "detection").stdout)
+check("forget works", recallos("forget", "--all", "-y").returncode == 0)
+check("screenshots are deleted", not any((home / "shots").iterdir()))
+sys.exit(1 if failures else 0)

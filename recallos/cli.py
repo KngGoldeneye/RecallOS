@@ -22,8 +22,8 @@ def _store(cfg) -> Store:
 def problems(cfg) -> tuple[list[str], list[str]]:
     """(what stops capturing, what only limits it)."""
     fatal, minor = [], []
-    if ocr.engine(cfg.ocr) == "tesseract" and not shutil.which("tesseract"):
-        fatal.append("Tesseract is not installed (see README)")
+    if text := ocr.problem(cfg.ocr):
+        fatal.append(text)
     if sys.platform == "linux":
         if os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY"):
             fatal.append("Wayland does not allow background screenshots; log in to an X11 session")
@@ -279,6 +279,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     os.umask(0o077)  # everything written is private to this user
+    for stream in (sys.stdout, sys.stderr):
+        # Screens hold any character, but a redirected Windows console may not.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     args = parser().parse_args(argv)
     try:
         return args.func(config.load(), args) or 0

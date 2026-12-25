@@ -28,7 +28,7 @@ require_window_info = true
 keep_unverified_pages = false
 
 # --- Text and models ---
-ocr = "auto"                # "auto", "tesseract" or "apple"
+ocr = "auto"                # "auto", "windows", "apple" or "tesseract"
 ocr_language = "eng"        # Tesseract language code(s), e.g. "eng+deu"
 ollama_url = "http://127.0.0.1:11434"
 chat_model = "llama3.2:3b"
@@ -103,7 +103,7 @@ def load(home: Path | None = None) -> Config:
     cfg = Config(home, **data)
     if cfg.interval <= 0:
         raise SystemExit(f"{path}: interval must be above 0")
-    for key, allowed in {"ocr": ("auto", "tesseract", "apple"),
+    for key, allowed in {"ocr": ("auto", "windows", "apple", "tesseract"),
                          "vision": ("auto", "always", "off")}.items():
         if getattr(cfg, key) not in allowed:
             raise SystemExit(f"{path}: {key} must be one of {', '.join(allowed)}")

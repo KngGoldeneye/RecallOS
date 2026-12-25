@@ -1,6 +1,8 @@
+import os
 import sqlite3
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -213,6 +215,39 @@ def test_chunks_cover_everything():
     assert set(" ".join(chunks).split()) >= set(words)
     assert max(map(len, chunks)) <= 1000
     assert daemon.chunk("x" * 5000) and daemon.chunk("") == []
+
+
+def test_locked_screenshot_is_removed_later(cfg, store, monkeypatch):
+    cid = add(store, "secret")
+    shot = store.shots / store.get(cid)["shot"]
+    os.utime(shot, (1, 1))
+    real = Path.unlink
+    monkeypatch.setattr(Path, "unlink", lambda *a, **k: (_ for _ in ()).throw(PermissionError()))
+    store.delete([cid])
+    assert shot.exists() and not store.remove_orphans()
+    monkeypatch.setattr(Path, "unlink", real)
+    keep = add(store, "keep")
+    os.utime(store.shots / store.get(keep)["shot"], (1, 1))
+    assert store.remove_orphans()
+    assert [f.name for f in cfg.shots.iterdir()] == [store.get(keep)["shot"]]
+
+
+@pytest.mark.parametrize("title, path, match", [
+    ("notes.txt - Notepad", "notes.txt", True),
+    ("*notes.txt - Notepad", "notes.txt", True),
+    ("report - Word", "report.docx", True),
+    ("report.docx  -  Compatibility Mode - Word", "report.docx", True),
+    ("app.py - project - Visual Studio Code", "app.py", True),
+    ("report final - Word", "report.docx", False),
+    ("Inbox - Outlook", "report.docx", False),
+])
+def test_title_names_file(title, path, match):
+    assert context._title_names(title, Path(path)) is match
+
+
+def test_link_target_ignores_garbage():
+    assert context.link_target(b"") == ""
+    assert context.link_target(b"\xff" * 100) == ""
 
 
 # --- URLs ---
