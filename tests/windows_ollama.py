@@ -130,7 +130,8 @@ out = recallos("search", "-n", "1", "picture of a house and a sun")
 check("search finds the picture", url + "art.html" in out.stdout, out)
 
 visits.clear()
-out = recallos("ask", "--open", "What was that GitHub repo I looked at today about audio processing?")
+out = recallos("ask", "--open",
+               "What was that GitHub repo I looked at today about audio processing?")
 answer = out.stdout.split("\n\n")[0]
 check("answer names the repo", "wavekit" in answer.lower(), out)
 check("answer's page is reopened", wait(lambda: "audio" in visits, 40), visits)

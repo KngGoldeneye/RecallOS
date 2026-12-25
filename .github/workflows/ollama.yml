@@ -12,6 +12,9 @@ on:
       - .github/workflows/ollama.yml
 permissions:
   contents: read
+concurrency:
+  group: ollama-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   windows-ollama:
     runs-on: windows-latest
@@ -22,11 +25,17 @@ jobs:
         with: {python-version: "3.13"}
       - run: pip install .
       - name: Install Ollama
+        timeout-minutes: 8
         run: |
           curl.exe -fsSL -o "$env:RUNNER_TEMP\OllamaSetup.exe" https://ollama.com/download/OllamaSetup.exe
-          Start-Process "$env:RUNNER_TEMP\OllamaSetup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          # Not -Wait: that would also wait for the Ollama app, which the installer starts.
+          $setup = Start-Process "$env:RUNNER_TEMP\OllamaSetup.exe" -PassThru -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
+          $null = $setup.Handle
+          $setup.WaitForExit()
+          if ($setup.ExitCode) { throw "installer failed: $($setup.ExitCode)" }
           "$env:LOCALAPPDATA\Programs\Ollama" | Out-File -Append $env:GITHUB_PATH
       - name: Get models and run the check
+        timeout-minutes: 20
         run: |
           # The installer normally starts the server; start one if it did not.
           if (-not (Test-NetConnection 127.0.0.1 -Port 11434 -InformationLevel Quiet)) {
