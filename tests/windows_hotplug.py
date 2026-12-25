@@ -167,8 +167,10 @@ check("loose cable: window is read", "Buy oranges and cinnamon" in text_of("stil
 for title, count in (("Trip details", 2), ("After unplugging", 1), ("Plugged in", 2)):
     sizes = [len(json.loads(r["areas"])) - 1 for r in captures() if r["title"].startswith(title)]
     check(f"{title}: {count} monitor(s) in the picture", count in sizes, sizes)
-alone = last("After unplugging")
-if alone["shot"]:
+alone = [r for r in captures() if r["title"].startswith("After unplugging")
+         and len(json.loads(r["areas"])) == 2]  # the window and one monitor
+check("picture of the monitor that is left", alone)
+for alone in alone[-1:]:
     with Image.open(home / "shots" / alone["shot"]) as image:
         private, active = places
         dark = dark_share(image, private, [active])

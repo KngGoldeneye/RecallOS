@@ -262,7 +262,8 @@ class Store:
     def recent(self, limit, start=None, end=None, app=None) -> list[int]:
         where, args = self._where(start, end, app)
         return [r[0] for r in self.con.execute(
-            f"SELECT id FROM captures c WHERE stage > 0 AND {where} ORDER BY ts DESC LIMIT ?", [*args, limit])]
+            f"SELECT id FROM captures c WHERE stage > 0 AND {where} ORDER BY ts DESC LIMIT ?",
+            [*args, limit])]
 
     def keyword(self, words: list[str], limit, start=None, end=None, app=None) -> list[int]:
         terms = [t for w in words for t in re.findall(r"\w+", w)]

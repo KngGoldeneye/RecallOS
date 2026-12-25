@@ -88,7 +88,7 @@ for name, command, private in BROWSERS:
     note(f"front-{name}", 560, 420, 420, 240)
     time.sleep(6)
     if private != ["-private-window"]:
-        # --- pages that never reach the history, and a page as an app without the browser's name ---
+        # --- a page that never reaches the history, and one without the browser's name ---
         subprocess.Popen(command)
         check(f"{name}: empty tab opens", in_front("New"), context.current())
         time.sleep(5)
@@ -122,7 +122,7 @@ for name, command, private in BROWSERS:
     time.sleep(9)
     now = context.current()
     print("alert, private:", now, flush=True)
-    check(f"{name}: message belongs to the private window", now.private or not now.app, now)
+    check(f"{name}: message belongs to the private window", now.private or now.unclear, now)
     press("esc")
     check(f"{name}: nothing was saved meanwhile", captures()[-1]["id"] <= before,
           [(r["id"], r["title"]) for r in captures() if r["id"] > before])
