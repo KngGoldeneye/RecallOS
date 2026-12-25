@@ -19,6 +19,10 @@ Opening https://github.com/harmonia/wavekit
 
 ## Install
 
+**Windows, without Python:** download the zip from the
+[releases](https://github.com/KngGoldeneye/RecallOS/releases) and follow the `README.txt` inside.
+Otherwise, install from source:
+
 You need Python 3.11+ and [Ollama](https://ollama.com/download).
 
 | System | Also needed |
@@ -144,3 +148,6 @@ Recording other people, such as in video calls, may need their consent where you
 pip install -e ".[dev]"
 pytest && ruff check .
 ```
+
+To make a release, change `__version__` in `recallos/__init__.py` and push a tag such as `v0.1.0`. The
+`release` workflow builds the Windows zip, tests it and adds it to a draft release to publish.

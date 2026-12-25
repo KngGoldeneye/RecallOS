@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recallos"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Local, searchable memory of everything you have seen on your screen"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,6 +29,9 @@ recallos = "recallos.cli:main"
 
 [tool.setuptools]
 packages = ["recallos"]
+
+[tool.setuptools.dynamic]
+version = {attr = "recallos.__version__"}
 
 [tool.ruff]
 line-length = 100

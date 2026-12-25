@@ -13,6 +13,7 @@ from recallos import (
     context,
     daemon,
     history,
+    launch,
     ocr,
     opener,
     rag,
@@ -552,6 +553,29 @@ def test_bad_settings_are_refused(cfg, text):
 
 def test_default_file_matches_defaults(cfg):
     assert cfg == config.Config(cfg.home)
+
+
+def test_commands_to_start_itself(monkeypatch, tmp_path):
+    monkeypatch.setattr(launch.sys, "platform", "win32")
+    monkeypatch.setattr(launch.sys, "executable", str(tmp_path / "python.exe"))
+    assert launch.command("run")[1:] == ["-m", "recallos", "run"]
+    assert launch.command("start", console=False)[0] == str(tmp_path / "pythonw.exe")
+    monkeypatch.setattr(launch.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(launch.sys, "executable", str(tmp_path / "recallosw.exe"))
+    assert launch.command("run") == [str(tmp_path / "recallos.exe"), "run"]
+    assert launch.command("start", console=False) == [str(tmp_path / "recallosw.exe"), "start"]
+
+
+def test_welcome_asks_before_recording(cfg, monkeypatch, capsys):
+    started = []
+    monkeypatch.setattr(cli, "cmd_doctor", lambda *a: 0)
+    monkeypatch.setattr(cli, "cmd_start", lambda *a: started.append(1) or 1)
+    monkeypatch.setattr("builtins.input", lambda text: "")
+    cli.welcome(cfg)
+    assert not started
+    monkeypatch.setattr("builtins.input", lambda text: "y")
+    cli.welcome(cfg)
+    assert started
 
 
 def test_forget_command(cfg, store, monkeypatch):

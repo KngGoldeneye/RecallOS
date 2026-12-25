@@ -1,8 +1,9 @@
 """Start RecallOS when the user signs in to Windows, through the per-user startup list."""
 
 import subprocess
-import sys
 from pathlib import Path
+
+from . import launch
 
 NAME = "RecallOS"
 _RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -11,11 +12,10 @@ _APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved
 
 
 def command() -> str:
-    # pythonw is Python without a console window.
-    python = Path(sys.executable).with_name("pythonw.exe")
-    line = subprocess.list2cmdline([str(python), "-m", "recallos", "start"])
-    if not python.is_file():
-        raise RuntimeError(f"{python} does not exist")
+    parts = launch.command("start", console=False)
+    line = subprocess.list2cmdline(parts)
+    if not Path(parts[0]).is_file():
+        raise RuntimeError(f"{parts[0]} does not exist")
     if len(line) > 260:  # Windows ignores longer entries
         raise RuntimeError("RecallOS is in a folder whose path is too long for Windows' startup"
                            " list; install it in a shorter one")

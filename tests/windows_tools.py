@@ -18,6 +18,9 @@ user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # real pixels
 root = Path(tempfile.mkdtemp()).resolve()
 home = root / "home"
 os.environ["RECALLOS_HOME"] = str(home)
+# RECALLOS_EXE: check the packaged program instead of the Python package.
+RECALLOS = [os.environ["RECALLOS_EXE"]] if os.environ.get("RECALLOS_EXE") else [
+    sys.executable, "-m", "recallos"]
 os.environ["PYTHONIOENCODING"] = "utf-8"
 sys.stdout.reconfigure(encoding="utf-8")
 failures = []
@@ -177,7 +180,7 @@ def move(title, x, y, width, height):
 
 
 def recallos(*args):
-    done = subprocess.run([sys.executable, "-m", "recallos", *args], capture_output=True,
+    done = subprocess.run([*RECALLOS, *args], capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=90)
     print(f"$ recallos {' '.join(args)}\n{done.stdout}{done.stderr}", flush=True)
     return done

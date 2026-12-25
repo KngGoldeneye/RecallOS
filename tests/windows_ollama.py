@@ -18,6 +18,9 @@ from pathlib import Path
 root = Path(tempfile.mkdtemp()).resolve()
 home = root / "home"
 os.environ["RECALLOS_HOME"] = str(home)
+# RECALLOS_EXE: check the packaged program instead of the Python package.
+RECALLOS = [os.environ["RECALLOS_EXE"]] if os.environ.get("RECALLOS_EXE") else [
+    sys.executable, "-m", "recallos"]
 os.environ["PYTHONIOENCODING"] = "utf-8"  # for the recallos commands started below
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -66,7 +69,7 @@ def check(name, ok, detail=""):
 
 def recallos(*args):
     began = time.time()
-    done = subprocess.run([sys.executable, "-m", "recallos", *args], capture_output=True,
+    done = subprocess.run([*RECALLOS, *args], capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=300)
     print(f"$ recallos {' '.join(args)}   ({time.time() - began:.0f} s)\n"
           f"{done.stdout}{done.stderr}", flush=True)
