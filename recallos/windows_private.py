@@ -12,9 +12,9 @@ import uuid
 from ctypes import wintypes
 
 _BROWSER = r"(Chrome|Chrome (for Testing|Beta|Dev|Canary)|Chromium|Edge|Brave|Vivaldi)"
-# The word in brackets depends on the language, but it directly follows the browser's name: Chrome and
-# Edge were tried in 53 languages. After a profile name, as in "Google Chrome - Max (Work)", brackets
-# mean nothing.
+# The word in brackets depends on the language, but it directly follows the browser's name. (Chrome
+# and Edge were tried in 53 languages.) After a profile name, as in "Google Chrome - Max (Work)",
+# brackets mean nothing.
 _BRACKETS = r"\s*[(\uff08][^()\uff08\uff09]+[)\uff09]\s*$"
 _seen: set[int] = set()  # windows known to be private; a dialog can replace the name for a while
 
