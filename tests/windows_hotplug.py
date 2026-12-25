@@ -170,8 +170,8 @@ for title, count in (("Trip details", 2), ("After unplugging", 1), ("Plugged in"
 alone = [r for r in captures() if r["title"].startswith("After unplugging")
          and len(json.loads(r["areas"])) == 2]  # the window and one monitor
 check("picture of the monitor that is left", alone)
-for alone in alone[-1:]:
-    with Image.open(home / "shots" / alone["shot"]) as image:
+for row in alone[-1:]:
+    with Image.open(home / "shots" / row["shot"]) as image:
         private, active = places
         dark = dark_share(image, private, [active])
         check("private window on the monitor that is left is black", dark > 0.999, dark)
