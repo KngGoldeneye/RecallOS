@@ -194,8 +194,8 @@ PAGES = {
     "trip": "<title>Trip details</title><h2>Trip</h2><p>Leave from Gate B12, seat 21A.</p>" + SMALL,
     "secret": "<title>Surprise gift</title><body style='background:#fff'>"
               + "<h1>zanzibar zanzibar zanzibar</h1>" * 12,
-    "table": "<title>Timetable</title><h2>Timetable</h2><p>Train R47 leaves Platform 9 at 18:52.</p>"
-             + SMALL,
+    "table": "<title>Timetable</title><h2>Timetable</h2>"
+             "<p>Train R47 leaves Platform 9 at 18:52.</p>" + SMALL,
 }
 
 
@@ -298,8 +298,9 @@ for label, title, places, codes in (
     check(f"{label}: other monitors are read", "Buy oranges and cinnamon" in text, text)
     check(f"{label}: active monitor comes first",
           text.find(codes) < text.find("cinnamon"), text)
-    with Image.open(home / "shots" / mine[-1]["shot"]) as image:
-        print("screenshot", image.size, "kB", (home / "shots" / mine[-1]["shot"]).stat().st_size // 1000)
+    path = home / "shots" / mine[-1]["shot"]
+    with Image.open(path) as image:
+        print("screenshot", image.size, path.stat().st_size // 1000, "kB")
         shift = places["origin"] * 2
         private, active = (tuple(v - s for v, s in zip(places[k], shift, strict=True))
                            for k in ("private", "active"))
