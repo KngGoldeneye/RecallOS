@@ -294,6 +294,7 @@ def test_black_out_private_windows_around_the_active_one():
     ("firefox.exe", "Page \u2014 Mozilla Firefox Private Browsing", True),
     ("firefox.exe", "Page \u2014 Mozilla Firefox", False),
     ("1Password.exe", "", True),
+    ("firefox.exe", "", True),
     ("notepad.exe", "a.txt - Notepad", False),
 ])
 def test_background_windows_to_hide(cfg, app, title, hide):
@@ -456,6 +457,13 @@ def test_link_target_ignores_garbage():
 ])
 def test_private_name(name, private):
     assert windows_private.name_is_private(name) is private
+
+
+def test_unclear_name():
+    assert windows_private.name_is_unclear("127.0.0.1:8123 says")
+    assert not windows_private.name_is_unclear("Page - Google Chrome")
+    assert not windows_private.name_is_unclear("")  # not told: the history check remains
+    assert windows_private.is_unclear(0, "", False)
 
 
 # --- URLs ---

@@ -1,7 +1,8 @@
 """Ask Windows whether a browser window is a private one.
 
 The visible title does not say so in Chrome, and only in the user's language elsewhere. But:
-- Chrome and Edge add it to the name they give to screen readers: "Page - Google Chrome (Incognito)".
+- Chrome and Edge add it to the name they give to screen readers, as in
+  "Page - Google Chrome (Incognito)".
 - Firefox gives its private windows a taskbar identity of their own.
 """
 
@@ -21,6 +22,19 @@ _seen: set[int] = set()  # windows known to be private; a dialog can replace the
 def name_is_private(name: str) -> bool:
     """Whether a name for screen readers ends in something like 'Google Chrome (Incognito)'."""
     return bool(_PRIVATE_NAME.search(name))
+
+
+def name_is_unclear(name: str) -> bool:
+    """Whether a Chrome-type browser gives another name than usual, such as '... says'.
+
+    It does while a page shows a message, and then the name does not tell if it is private.
+    """
+    return bool(name) and not re.search(r"Chrome|Chromium|Edge|Brave|Vivaldi", name)
+
+
+def is_unclear(window: int, title: str, chrome_type: bool) -> bool:
+    """Whether it cannot be told right now if this main window of a browser is private."""
+    return not title or (chrome_type and name_is_unclear(_accessible_name(window)))
 
 
 def is_private(window: int) -> bool:

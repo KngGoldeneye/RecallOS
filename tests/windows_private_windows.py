@@ -85,6 +85,7 @@ for name, command, private in BROWSERS:
     press("esc")
     time.sleep(12)  # the browser saves its history, so that it knows this page
     # --- the same page in a private window, with all kinds of pop-ups ---
+    before = max(r["id"] for r in captures())
     subprocess.Popen([*command, *private, page + "?private"])
     time.sleep(8)
     check(f"{name}: private window is recognised",
@@ -100,8 +101,12 @@ for name, command, private in BROWSERS:
         press("esc", pause=1)
     subprocess.Popen([*command, *private, page + "?ask"])
     time.sleep(9)
-    print("alert, private:", context.current(), flush=True)
+    now = context.current()
+    print("alert, private:", now, flush=True)
+    check(f"{name}: message belongs to the private window", now.private or not now.app, now)
     press("esc")
+    check(f"{name}: nothing was saved meanwhile", captures()[-1]["id"] <= before,
+          [(r["id"], r["title"]) for r in captures() if r["id"] > before])
     # --- a normal program in front of it ---
     note(f"list-{name}", 350, 250, 420, 260)
     time.sleep(6)
@@ -137,5 +142,4 @@ for name, *_ in BROWSERS:
           [r["url"] for r in rows])
     check(f"{name}: program in front of it is kept",
           any(r["title"].startswith(f"list-{name}") and "oranges" in r["text"] for r in rows))
-check("nothing was taken and deleted later", "discarded" not in log, log)
 sys.exit(1 if failures else 0)
