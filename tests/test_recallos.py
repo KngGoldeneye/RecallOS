@@ -244,12 +244,12 @@ def test_unchanged_areas_are_read_only_once(cfg, store, screen, monkeypatch):
     monkeypatch.setattr(daemon.ocr, "read", lambda im, *a: seen.append(im.size) or str(im.size))
     capturer, indexer = daemon.Capturer(cfg, store), daemon.Indexer(cfg, store)
     first = capturer.tick()
-    indexer._read_one()
+    indexer._read_some()
     assert seen == [(200, 200), (320, 360), (320, 360)]
     screen["image"] = screen["image"].copy()
     screen["image"].paste((255, 255, 255), (30, 30, 200, 200))  # inside the active window
     second = capturer.tick()
-    indexer._read_one()
+    indexer._read_some()
     assert seen[3:] == [(200, 200)]
     assert store.get(first)["text"] == store.get(second)["text"]
 
@@ -431,6 +431,24 @@ def test_waiting_page_does_not_hold_up_others_and_the_newest_is_read_first(store
     assert [store.get(i)["stage"] for i in (waiting, first, second)] == [0, 1, 1]
 
 
+def test_embedding_goes_on_while_reading_is_behind(cfg, store, monkeypatch):
+    monkeypatch.setattr(daemon.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(daemon.ocr, "engine", lambda choice: "tesseract")
+    monkeypatch.setattr(daemon.ocr, "read", lambda im, *a: f"text {im.getpixel((0, 0))[0]}")
+    ids = []
+    for i in range(20):
+        Image.new("RGB", (8, 8), (i * 10, 0, 0)).save(cfg.shots / f"{i}.png")
+        ids.append(store.add_capture(1.0, f"{i}.png", Context(app="x", title="t")))
+    (cfg.shots / "19.png").write_text("broken")
+    indexer = daemon.Indexer(cfg, store)
+    monkeypatch.setattr(indexer.ollama, "embed", lambda m, texts, query=False: [[1.0]] * len(texts))
+    monkeypatch.setattr(indexer.ollama, "describe", lambda *a: pytest.fail("too early"))
+    assert indexer.step()
+    # The newest four at once. One is broken, and one of the others is embedded already.
+    assert [store.get(i)["stage"] for i in ids] == [0] * 16 + [1, 1, 2, 0]
+    assert store.get(ids[17])["text"] == "text 170"
+
+
 def test_oldest_captures_go_when_space_runs_out(cfg, store):
     ids = [add(store, f"t{i}", time.time() - 100 + i) for i in range(5)]
     for i in ids:
@@ -449,7 +467,7 @@ def test_black_picture_is_not_saved(cfg, store, screen):
 
 def test_one_failing_capture_does_not_block_the_rest(cfg, store, monkeypatch):
     cfg.vision = "off"
-    bad, good = add(store, "bad"), add(store, "good")
+    good, bad = add(store, "good"), add(store, "bad")
     indexer = daemon.Indexer(cfg, store)
 
     def embed(model, texts, query=False):

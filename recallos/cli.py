@@ -348,6 +348,9 @@ def main(argv=None) -> int:
         if args is None:
             return welcome(config.load()) or 0
         return args.func(config.load(), args) or 0
+    except BrokenPipeError:  # the reader, such as `more`, was closed
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        return 0
     except (OllamaError, OSError, ValueError, RuntimeError, sqlite3.Error) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

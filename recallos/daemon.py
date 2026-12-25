@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -275,7 +276,10 @@ class Indexer:
     def step(self, wait_for_history: bool = True) -> bool:
         """Do one piece of work. Returns False when there is nothing to do right now."""
         self._check_pages(wait_for_history)
-        return self._read_one() or self._model_step()
+        # Reading can be behind for hours of busy use. What has been read is embedded meanwhile;
+        # only the slow descriptions wait until all else is done.
+        read = self._read_some()
+        return self._model_step(describe=not read) or read
 
     def _next(self, where: str, exclude: set[int], newest_first: bool = False):
         order = "DESC" if newest_first else "ASC"
@@ -322,31 +326,43 @@ class Indexer:
             else:
                 self.checked.add(cid)
 
-    def _read_one(self) -> bool:
-        # The newest first: after a busy hour, what was just on screen matters most.
-        for row in self._next("stage = 0", self.skip | self.unchecked, newest_first=True):
-            try:
-                with Image.open(self.cfg.shots / row["shot"]) as image:
-                    image = image.convert("RGB")
-                    texts = [self._read_area(*part) for part in parts(image, row)]
-            except (OSError, UnidentifiedImageError, ocr.OcrError) as e:
-                if self.store.get(row["id"]):  # it was not just deleted
-                    log.error("capture %d could not be read: %s", row["id"], e)
-                self.skip.add(row["id"])
-                return True
-            self.checked.discard(row["id"])
-            text = "\n".join(t for t in texts if t)
-            url, source = row["url"], row["url_source"]
-            # Only a browser's own window has an address bar to read, an installed web app has none.
-            if not url and history.is_browser(row["app"]) and history.page_titles(row["title"]) \
-                    and (url := history.from_text(text)):
-                source = "ocr"
-            if context.url_excluded(url, self.cfg):
-                self.store.delete([row["id"]])
-            else:
-                self.store.set_text(row["id"], text, url, source, len(texts[0]))
-            return True
-        return False
+    def _read_some(self) -> bool:
+        """Read the text of the newest captures: after a busy hour, they matter most."""
+        rows = self._next("stage = 0", self.skip | self.unchecked, newest_first=True)
+        at_once = 1
+        if len(rows) > 5 and ocr.engine(self.cfg.ocr) == "tesseract":  # a program of its own
+            at_once = max(1, min(4, (os.cpu_count() or 1) // 3))
+        rows = rows[:at_once]
+        with ThreadPoolExecutor(at_once) as pool:
+            for row, texts in zip(rows, pool.map(self._read, rows), strict=True):
+                self._save_text(row, texts)
+        return bool(rows)
+
+    def _read(self, row) -> list[str] | Exception:
+        try:
+            with Image.open(self.cfg.shots / row["shot"]) as image:
+                image = image.convert("RGB")
+                return [self._read_area(*part) for part in parts(image, row)]
+        except (OSError, UnidentifiedImageError, ocr.OcrError) as e:
+            return e
+
+    def _save_text(self, row, texts: list[str] | Exception):
+        if isinstance(texts, Exception):
+            if self.store.get(row["id"]):  # it was not just deleted
+                log.error("capture %d could not be read: %s", row["id"], texts)
+            self.skip.add(row["id"])
+            return
+        self.checked.discard(row["id"])
+        text = "\n".join(t for t in texts if t)
+        url, source = row["url"], row["url_source"]
+        # Only a browser's own window has an address bar to read, an installed web app has none.
+        if not url and history.is_browser(row["app"]) and history.page_titles(row["title"]) \
+                and (url := history.from_text(text)):
+            source = "ocr"
+        if context.url_excluded(url, self.cfg):
+            self.store.delete([row["id"]])
+        else:
+            self.store.set_text(row["id"], text, url, source, len(texts[0]))
 
     def _read_area(self, picture: Image.Image, scale: float, digest: str) -> str:
         """The text in one area. Mostly only one window changes, so the rest is read only once."""
@@ -356,17 +372,19 @@ class Indexer:
         if digest:
             self.known_texts[digest] = text  # the most recently used one is last
             if len(self.known_texts) > 30:
-                del self.known_texts[next(iter(self.known_texts))]
+                self.known_texts.pop(next(iter(self.known_texts)), None)
         return text
 
-    def _model_step(self) -> bool:
+    def _model_step(self, describe: bool = True) -> bool:
         if time.time() < self.models_wait:
             return False
         row = None
         try:
             # Text first: a description can take a minute without a graphics card, and must not
             # hold up the search for everything else.
-            if self.store.has_vec and (rows := self._next("stage = 1", self.retry)):
+            if self.store.has_vec and (
+                rows := self._next("stage = 1", self.retry, newest_first=True)
+            ):
                 made_with = self.store.meta("embed_model")
                 if made_with not in (None, self.cfg.embed_model):
                     raise OllamaError(
@@ -376,6 +394,8 @@ class Indexer:
                 self._embed(row)
                 self.last_error = ""
                 return True
+            if not describe:
+                return False
             if self.cfg.vision != "off" and self.cfg.vision_model:
                 sparse = "" if self.cfg.vision == "always" else \
                     " AND CASE front_known WHEN 1 THEN front_chars ELSE length(text) END" \
