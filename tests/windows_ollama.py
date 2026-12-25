@@ -18,6 +18,8 @@ from pathlib import Path
 root = Path(tempfile.mkdtemp()).resolve()
 home = root / "home"
 os.environ["RECALLOS_HOME"] = str(home)
+os.environ["PYTHONIOENCODING"] = "utf-8"  # for the recallos commands started below
+sys.stdout.reconfigure(encoding="utf-8")
 
 from recallos import context  # noqa: E402
 

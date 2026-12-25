@@ -19,7 +19,8 @@ log = logging.getLogger("recallos")
 
 GAP = 120           # a pause this long (sleep, exclusion, stop) always starts a new capture
 HISTORY_DELAY = 20  # browsers write their history to disk every ~10 seconds
-SPARSE_TEXT = 200   # characters; below this, "auto" asks the vision model
+SPARSE_TEXT = 500   # characters; below this, "auto" asks the vision model. Tabs, menus and the
+                    # taskbar alone are 200 to 300.
 
 
 # --- control files, shared with the command line ---
