@@ -94,8 +94,8 @@ not allow background screenshots.
 | `recallos open 42` | Reopen the URL, file or app; `--screenshot` shows the picture |
 | `recallos forget --last 15m` | Delete for good; also by number, `--app` or `--all` |
 
-Searches understand phrases such as *yesterday morning*, *on Tuesday*, *3 days ago*, *last week* and
-*in June*. Without Ollama, `search` still works by keyword, and new captures are embedded once
+Searches understand phrases such as *yesterday at 3pm*, *on Tuesday*, *3 days ago*, *last weekend*,
+*since Monday*, *dec 3* and *in June*. Without Ollama, `search` still works by keyword, and new captures are embedded once
 Ollama is back.
 
 ## How it works
@@ -124,21 +124,19 @@ Your captures can contain anything that was on your screen. Please know what is 
   page you choose to open.
 - Data is in `~/.recallos`, readable only by your user account. It is **not encrypted**, so use disk
   encryption (FileVault, BitLocker, LUKS).
-- Password managers and private browser windows are skipped. Add your own apps, titles and sites in
-  `~/.recallos/config.toml`, then restart.
-- On **Windows**, these windows are also blacked out when they are visible beside or behind the active
-  one. So is every background Chrome, Edge, Brave or Vivaldi window, as it could be incognito; it is
-  recorded once you switch to it. `exclude_urls` cannot recognise a site in a background Firefox
-  window.
-- On **macOS and Linux**, only the active window is checked. Others visible beside it are captured too.
+- Password managers and private browser windows are always skipped. Add your own apps, titles and
+  sites in `~/.recallos/config.toml`, then restart.
 - On **Windows**, private windows of Chrome, Edge and Firefox are recognised before a picture is taken,
-  in any language, also while one of their dialogs or menus is open.
-- As a second check on Windows, and the only one on Linux, where Chrome-type browsers do not reveal
-  that a window is incognito, RecallOS deletes, unread and after about a minute, any page that is not in the browser's
-  history. A page you have *also* visited normally is not caught by this second check. Browsers with a custom
-  profile folder are never found in history, so their pages are not kept.
+  also while one of their dialogs or menus is open. Excluded and private windows that are visible
+  beside or behind the active one are blacked out. With `exclude_urls`, that goes for all browser
+  windows in the background, because their address is not known.
+- On **macOS and Linux**, only the active window is checked. Others visible beside it are captured too.
+- Where a Chrome-type browser does not tell whether a window is private, as always on Linux, RecallOS
+  deletes, unread and after about a minute, any page that is not in the browser's history. A page you
+  have *also* visited normally is not caught by this.
 - Safari does not reveal private windows. Exclude Safari or pause if you use them.
-- Captures are deleted after 90 days (`retention_days`).
+- Captures are deleted after 90 days (`retention_days`), and the oldest ones earlier if the screenshots
+  take more than 20 GB (`max_screenshots_gb`).
 
 Recording other people, such as in video calls, may need their consent where you live.
 

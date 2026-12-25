@@ -11,43 +11,52 @@ import re
 import uuid
 from ctypes import wintypes
 
+_BROWSER = r"(Chrome|Chrome (for Testing|Beta|Dev|Canary)|Chromium|Edge|Brave|Vivaldi)"
 # The word in brackets depends on the language, but it directly follows the browser's name. After a
 # profile name, as in "Google Chrome - Max (Work)", brackets mean nothing.
-_PRIVATE_NAME = re.compile(
-    r"(Chrome|Chrome (for Testing|Beta|Dev|Canary)|Chromium|Edge|Brave|Vivaldi)"
-    r"\s*[(\uff08][^()\uff08\uff09]+[)\uff09]\s*$")
+_BRACKETS = r"\s*[(\uff08][^()\uff08\uff09]+[)\uff09]\s*$"
 _seen: set[int] = set()  # windows known to be private; a dialog can replace the name for a while
 
 
-def name_is_private(name: str) -> bool:
-    """Whether a name for screen readers ends in something like 'Google Chrome (Incognito)'."""
-    return bool(_PRIVATE_NAME.search(name))
+def judge_name(name: str, title: str, web_app: bool) -> str:
+    """What the name for screen readers says about a window of a Chrome-type browser.
 
-
-def name_is_unclear(name: str) -> bool:
-    """Whether a Chrome-type browser gives another name than usual, such as '... says'.
-
-    It does while a page shows a message, and then the name does not tell if it is private.
+    'private', 'normal', 'unclear' (look again later) or '' (it cannot tell).
     """
-    return bool(name) and not re.search(r"Chrome|Chromium|Edge|Brave|Vivaldi", name)
+    if not name:
+        return ""
+    if web_app:  # an installed web app, whose name is just its title, and not the browser's
+        if name == title:
+            return "normal"
+        return "private" if re.search(_BRACKETS, name) else "unclear"
+    if re.search(_BROWSER + _BRACKETS, name):
+        return "private"
+    if re.search(_BROWSER + r"\s*$", name):
+        return "normal"
+    # While a page shows a message, the name is something like "example.com says".
+    return "" if re.search(_BROWSER, name) else "unclear"
 
 
-def is_unclear(window: int, title: str, chrome_type: bool) -> bool:
-    """Whether it cannot be told right now if this main window of a browser is private."""
-    return not title or (chrome_type and name_is_unclear(_accessible_name(window)))
-
-
-def is_private(window: int) -> bool:
+def judge(window: int, title: str, chrome_type: bool) -> tuple[str, str]:
+    """(what is known about the privacy of a browser window, its name for screen readers)."""
     user32 = ctypes.WinDLL("user32")
     _seen.intersection_update([w for w in _seen if user32.IsWindow(wintypes.HWND(w))])
     if window in _seen:
-        return True
+        return "private", ""
     ctypes.WinDLL("ole32").CoInitialize(None)  # does nothing if done before
-    if _taskbar_id(window).endswith("PrivateBrowsingAUMID") or name_is_private(
-            _accessible_name(window)):
+    taskbar_id, name = _taskbar_id(window), ""
+    if taskbar_id.endswith("PrivateBrowsingAUMID") or taskbar_id.endswith("GuestProfile"):
+        verdict = "private"
+    elif chrome_type:
+        name = _accessible_name(window)
+        # "Chrome._crx_abc" for an installed app, "Chrome.example.com_/" for a page as an app
+        web_app = "_crx_" in taskbar_id or "_/" in taskbar_id
+        verdict = judge_name(name, title, web_app)
+    else:
+        verdict = "" if title else "unclear"
+    if verdict == "private":
         _seen.add(window)
-        return True
-    return False
+    return verdict, name
 
 
 class _Variant(ctypes.Structure):

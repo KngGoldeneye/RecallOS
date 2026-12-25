@@ -7,34 +7,35 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_TOML = """\
-# RecallOS settings. Delete a line to go back to its default.
+# RecallOS settings. To change one, remove the # in front of it. Then restart RecallOS.
 
 # --- Capture ---
-interval = 3.0              # seconds between looks at the screen
-change_threshold = 0.005    # share of the screen that must change to save a new capture
-retention_days = 90         # captures older than this are deleted (0 = keep forever)
+#interval = 3.0              # seconds between looks at the screen
+#change_threshold = 0.005    # share of the screen that must change to save a new capture
+#retention_days = 90         # captures older than this are deleted (0 = keep forever)
+#max_screenshots_gb = 20.0   # beyond this, the oldest captures are deleted (0 = no limit)
 
 # --- Privacy ---
-# Nothing is saved while the active app or window title contains one of these.
-exclude_apps = ["1password", "bitwarden", "keepass", "lastpass", "dashlane", "keychain",
-                "loginwindow", "lockapp"]
-exclude_titles = ["incognito", "inprivate", "private browsing", "private window"]
-exclude_urls = []           # e.g. ["mybank.com"]
+# Nothing is saved while the active app or window title contains one of these. Common password
+# managers, the lock screen and private browser windows are always skipped as well.
+#exclude_apps = []           # e.g. ["signal", "outlook"]
+#exclude_titles = []         # e.g. ["payroll"]
+#exclude_urls = []           # e.g. ["mybank.com"]
 # If the active window cannot be identified, exclusions cannot work, so skip the capture.
-require_window_info = true
-# Chrome, Edge, Brave and Vivaldi do not reveal on Linux and Windows whether a window is
-# incognito. Such a window is kept only if the page is in the browser's history, where incognito
+#require_window_info = true
+# If Chrome, Edge, Brave or Vivaldi do not reveal whether a window is incognito (always on Linux,
+# rarely on Windows), it is kept only if the page is in the browser's history, where incognito
 # pages never appear. Setting this to true keeps the others too, INCLUDING INCOGNITO WINDOWS.
-keep_unverified_pages = false
+#keep_unverified_pages = false
 
 # --- Text and models ---
-ocr = "auto"                # "auto" (best one installed), "tesseract", "windows" or "apple"
-ocr_language = "eng"        # Tesseract language code(s), e.g. "eng+deu"
-ollama_url = "http://127.0.0.1:11434"
-chat_model = "llama3.2:3b"
-embed_model = "nomic-embed-text"   # run `recallos reindex` after changing this
-vision_model = "qwen3-vl:2b-instruct"
-vision = "auto"             # "auto" = only when OCR finds little text, "always", or "off".
+#ocr = "auto"                # "auto" (best one installed), "tesseract", "windows" or "apple"
+#ocr_language = "eng"        # Tesseract language code(s), e.g. "eng+deu"
+#ollama_url = "http://127.0.0.1:11434"
+#chat_model = "llama3.2:3b"
+#embed_model = "nomic-embed-text"   # run `recallos reindex` after changing this
+#vision_model = "qwen3-vl:2b-instruct"
+#vision = "auto"             # "auto" = only when OCR finds little text, "always", or "off".
                             # Takes about a minute per screen without a graphics card.
 """
 
@@ -45,15 +46,9 @@ class Config:
     interval: float = 3.0
     change_threshold: float = 0.005
     retention_days: float = 90
-    exclude_apps: list[str] = field(
-        default_factory=lambda: [
-            "1password", "bitwarden", "keepass", "lastpass", "dashlane", "keychain",
-            "loginwindow", "lockapp",
-        ]
-    )
-    exclude_titles: list[str] = field(
-        default_factory=lambda: ["incognito", "inprivate", "private browsing", "private window"]
-    )
+    max_screenshots_gb: float = 20.0
+    exclude_apps: list[str] = field(default_factory=list)
+    exclude_titles: list[str] = field(default_factory=list)
     exclude_urls: list[str] = field(default_factory=list)
     require_window_info: bool = True
     keep_unverified_pages: bool = False
@@ -84,7 +79,7 @@ def load(home: Path | None = None) -> Config:
     if not path.exists():
         path.write_text(DEFAULT_TOML, encoding="utf-8")
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))  # as some editors save it
     except tomllib.TOMLDecodeError as e:
         raise SystemExit(f"{path} is not valid TOML: {e}") from e
 

@@ -266,56 +266,80 @@ class Indexer:
         self.retry: set[int] = set()     # captures the models failed on; tried again later
         self.known_texts: dict[str, str] = {}  # by fingerprint of the picture
         self.history_wait: dict[int, float] = {}  # when to look for a page again
+        self.unchecked: set[int] = set()  # pages that are not in the browser's history yet
+        self.checked: set[int] = set()  # pages to keep although they are not in the history
         self.models_wait = 0.0
         self.warned = False
         self.last_error = ""
 
     def step(self, wait_for_history: bool = True) -> bool:
         """Do one piece of work. Returns False when there is nothing to do right now."""
-        return self._read_one(wait_for_history) or self._model_step()
+        self._check_pages(wait_for_history)
+        return self._read_one() or self._model_step()
 
-    def _next(self, where: str, exclude: set[int], *args):
+    def _next(self, where: str, exclude: set[int], newest_first: bool = False):
+        order = "DESC" if newest_first else "ASC"
         rows = self.store.con.execute(
-            f"SELECT * FROM captures WHERE {where} ORDER BY id LIMIT ?",
-            (*args, len(exclude) + 50))
+            f"SELECT * FROM captures WHERE {where} ORDER BY id {order} LIMIT ?",
+            (len(exclude) + 50,))
         return [r for r in rows if r["id"] not in exclude]
 
-    def _read_one(self, wait: bool) -> bool:
-        for row in self._next("stage = 0", self.skip):
-            needs_history = not row["url"] and history.is_browser(row["app"])
-            age = time.time() - row["ts"]
-            if wait and needs_history and (
-                age < HISTORY_DELAY or time.time() < self.history_wait.get(row["id"], 0)
-            ):
+    def _check_pages(self, wait: bool):
+        """Find the address of new browser pages, and discard those that may be private.
+
+        This comes before reading any text, so that a private page never waits in a long queue.
+        """
+        self.unchecked.clear()
+        now = time.time()
+        for row in self.store.con.execute(
+                "SELECT id, ts, app, title, verified FROM captures"
+                " WHERE stage = 0 AND url = '' ORDER BY id").fetchall():
+            cid, age = row["id"], now - row["ts"]
+            if cid in self.checked or not history.is_browser(row["app"]):
                 continue
-            url, source = row["url"], row["url_source"]
-            if needs_history and (url := history.lookup(row["app"], row["title"])):
-                source = "history"
-            # Decide this before reading the text: it may be an incognito window.
-            unverified = not url and history.hides_private(row["app"])
-            if wait and needs_history and not url and age < HISTORY_LIMIT:
-                self.history_wait[row["id"]] = time.time() + 10
+            if wait and (age < HISTORY_DELAY or now < self.history_wait.get(cid, 0)):
+                self.unchecked.add(cid)
                 continue
-            self.history_wait.pop(row["id"], None)
+            url = history.lookup(row["app"], row["title"], web_app=bool(row["verified"]))
+            if wait and not url and age < HISTORY_LIMIT:
+                self.history_wait[cid] = now + 10
+                self.unchecked.add(cid)
+                continue
+            self.history_wait.pop(cid, None)
+            # An excluded address must be known to be excluded.
+            unverified = not url and history.hides_private(row["app"]) and (
+                not row["verified"] or bool(self.cfg.exclude_urls))
             if context.url_excluded(url, self.cfg) or (
                 unverified and not self.cfg.keep_unverified_pages
             ):
-                self.store.delete([row["id"]])
+                self.store.delete([cid])
                 if unverified and not self.warned:
                     log.info("a browser window that is not in the browser's history was discarded,"
                              " as it may be private (see keep_unverified_pages)")
                     self.warned = True
-                return True
+            elif url:
+                self.store.set_url(cid, url, "history")
+            else:
+                self.checked.add(cid)
+
+    def _read_one(self) -> bool:
+        # The newest first: after a busy hour, what was just on screen matters most.
+        for row in self._next("stage = 0", self.skip | self.unchecked, newest_first=True):
             try:
                 with Image.open(self.cfg.shots / row["shot"]) as image:
                     image = image.convert("RGB")
                     texts = [self._read_area(*part) for part in parts(image, row)]
             except (OSError, UnidentifiedImageError, ocr.OcrError) as e:
-                log.error("capture %d could not be read: %s", row["id"], e)
+                if self.store.get(row["id"]):  # it was not just deleted
+                    log.error("capture %d could not be read: %s", row["id"], e)
                 self.skip.add(row["id"])
                 return True
+            self.checked.discard(row["id"])
             text = "\n".join(t for t in texts if t)
-            if needs_history and not url and (url := history.from_text(text)):
+            url, source = row["url"], row["url_source"]
+            # Only a browser's own window has an address bar to read, an installed web app has none.
+            if not url and history.is_browser(row["app"]) and history.page_titles(row["title"]) \
+                    and (url := history.from_text(text)):
                 source = "ocr"
             if context.url_excluded(url, self.cfg):
                 self.store.delete([row["id"]])
@@ -357,7 +381,9 @@ class Indexer:
                     " AND CASE front_known WHEN 1 THEN front_chars ELSE length(text) END" \
                     f" < {SPARSE_TEXT}"
                 rows = self._next(f"stage > 0 AND vision_done = 0{sparse}", self.retry)
-                if rows and self.cfg.vision_model in self.ollama.models():
+                if rows and self.cfg.vision_model not in self.ollama.models():
+                    self.models_wait = time.time() + 60
+                elif rows:
                     row = rows[0]
                     self._describe(row)  # it is then embedded again
                     return True
@@ -391,11 +417,15 @@ class Indexer:
 
 
 def prune(cfg, store: Store) -> int:
-    if cfg.retention_days <= 0:
-        return 0
-    limit = time.time() - cfg.retention_days * 86400
-    return store.delete([r[0] for r in store.con.execute(
-        "SELECT id FROM captures WHERE last_ts < ?", (limit,))])
+    """Delete what is older than, or takes more space than, the settings allow."""
+    count = 0
+    if cfg.retention_days > 0:
+        limit = time.time() - cfg.retention_days * 86400
+        count += store.delete([r[0] for r in store.con.execute(
+            "SELECT id FROM captures WHERE last_ts < ?", (limit,))])
+    if cfg.max_screenshots_gb > 0:
+        count += store.delete(store.oldest_beyond(cfg.max_screenshots_gb * 1e9))
+    return count
 
 
 def run(cfg) -> int:
@@ -413,14 +443,16 @@ def run(cfg) -> int:
     stop = threading.Event()
 
     def index():
-        store = Store(cfg.db_path, cfg.shots)
-        indexer = Indexer(cfg, store)
+        store = indexer = None
         next_prune = next_sweep = 0.0
         while not stop.is_set():
             try:
+                if indexer is None:
+                    store = Store(cfg.db_path, cfg.shots)
+                    indexer = Indexer(cfg, store)
                 if time.time() >= next_prune:
                     prune(cfg, store)
-                    next_prune = time.time() + 3600
+                    next_prune = time.time() + 1800
                 if time.time() >= next_sweep:
                     store.remove_orphans()
                     next_sweep = time.time() + 300
@@ -431,7 +463,8 @@ def run(cfg) -> int:
                 continue
             if not busy:
                 stop.wait(2)
-        store.close()
+        if store:
+            store.close()
 
     worker = threading.Thread(target=index, daemon=True)
     worker.start()

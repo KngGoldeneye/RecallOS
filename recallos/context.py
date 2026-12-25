@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -22,6 +23,15 @@ class Context:
     file_path: str = ""
     app_path: str = ""
     private: bool = False  # the browser itself says this is a private window
+    normal: bool = False  # the browser itself says this is not a private window
+    unclear: bool = False  # this cannot be told right now
+
+
+# Always skipped, whatever the settings say. The words for private windows are a second line of
+# defence: where the system tells, windows_private.py and the browser's history know better.
+SKIP_APPS = ("1password", "bitwarden", "keepass", "lastpass", "dashlane", "keychain", "enpass",
+             "nordpass", "protonpass", "proton pass", "loginwindow", "lockapp")
+SKIP_TITLES = ("incognito", "inprivate", "private browsing", "private window")
 
 
 def current() -> Context:
@@ -41,8 +51,10 @@ def excluded(ctx: Context, cfg) -> bool:
         return cfg.require_window_info
     return (
         ctx.private
-        or any(x.lower() in app for x in cfg.exclude_apps)
-        or any(x.lower() in title for x in [*cfg.exclude_apps, *cfg.exclude_titles])
+        or ctx.unclear
+        or any(x.lower() in app for x in [*SKIP_APPS, *cfg.exclude_apps])
+        or any(x.lower() in title for x in [
+            *SKIP_APPS, *SKIP_TITLES, *cfg.exclude_apps, *cfg.exclude_titles])
         or url_excluded(ctx.url, cfg)
     )
 
@@ -144,6 +156,7 @@ def _x11() -> Context:
 
 # --- Windows ---
 
+@lru_cache
 def _win32():
     """user32, kernel32 and dwmapi with the types that 64-bit handles need."""
     import ctypes
@@ -188,11 +201,15 @@ def _describe_window(window, with_file: bool) -> Context:
     if with_file:
         file_path = _path_in_title(title) or file_path or _recent_file(title)
     app = Path(app_path).name
-    private = False
+    verdict = ""
     if history.is_browser(app):
         from . import windows_private
-        private = windows_private.is_private(window)
-    return Context(app, title, file_path=file_path, app_path=app_path, private=private)
+        verdict, name = windows_private.judge(window, title, history.hides_private(app))
+        if verdict == "normal" and "edge" in app.lower():
+            title = name  # without "and 2 more pages", which depends on the language
+    return Context(app, title, file_path=file_path, app_path=app_path,
+                   private=verdict == "private", normal=verdict == "normal",
+                   unclear=verdict == "unclear")
 
 
 def _main_window(window):
@@ -206,14 +223,7 @@ def _main_window(window):
 
 def _windows() -> Context:
     window = _main_window(_win32()[0].GetForegroundWindow())
-    if not window:
-        return Context()
-    ctx = _describe_window(window, with_file=True)
-    if history.is_browser(ctx.app) and not ctx.private:
-        from . import windows_private
-        if windows_private.is_unclear(window, ctx.title, history.hides_private(ctx.app)):
-            return replace(ctx, private=True)  # only until the next look, seconds later
-    return ctx
+    return _describe_window(window, with_file=True) if window else Context()
 
 
 def use_real_pixels():
@@ -300,7 +310,8 @@ def hidden_areas(cfg) -> list[tuple[tuple[int, int, int, int], bool]]:
         if box is None:
             continue
         if _main_window(window) == active:  # the active window or one of its popups
-            steps.append((box, excluded(_describe_window(window, with_file=False), cfg)))
+            ctx = replace(_describe_window(window, with_file=False), unclear=False)
+            steps.append((box, excluded(ctx, cfg)))
         elif _hide_in_background(_describe_window(window, with_file=False), cfg):
             steps.append((box, True))
     # Paint back to front, so the active window covers what is behind it. Other windows do not
@@ -314,10 +325,10 @@ def _hide_in_background(ctx: Context, cfg) -> bool:
         return False  # system surfaces without a name
     # A background browser window cannot be checked against the history afterwards, as only the
     # active window is recorded. It is captured when it becomes the active one.
-    if history.is_browser(ctx.app) and not ctx.title:
-        return True  # just opened: it may turn out to be private
+    if history.is_browser(ctx.app) and (not ctx.title or cfg.exclude_urls):
+        return True  # just opened, or its address may be an excluded one
     return excluded(ctx, cfg) or (
-        history.hides_private(ctx.app) and not cfg.keep_unverified_pages)
+        history.hides_private(ctx.app) and not ctx.normal and not cfg.keep_unverified_pages)
 
 
 def _title_names(title: str, path: Path) -> bool:
