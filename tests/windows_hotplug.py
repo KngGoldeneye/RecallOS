@@ -157,8 +157,9 @@ for r in captures():
 
 trips = [r["text"] for r in captures() if r["title"].startswith("Trip details")]
 check("before: 4K window is read", any("Gate B12, seat 21A" in t for t in trips), trips)
-check("unplugged: window is read", "Locker 4F opens with 7731" in text_of("After unplugging"),
-      text_of("After unplugging"))
+# A later picture, taken while the monitor was plugged in again, may show only the wallpaper.
+texts = [r["text"] for r in captures() if r["title"].startswith("After unplugging")]
+check("unplugged: window is read", any("Locker 4F opens with 7731" in t for t in texts), texts)
 check("plugged in again: window is read", "Train R47 leaves at 18:52" in text_of("Plugged in"),
       text_of("Plugged in"))
 check("loose cable: window is read", "Buy oranges and cinnamon" in text_of("still-alive"),

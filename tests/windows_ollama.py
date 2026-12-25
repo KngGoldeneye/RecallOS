@@ -150,7 +150,8 @@ close_programs()
 out = recallos("ask", "When does my plane leave and which seat do I have?")
 answer = out.stdout.split("\n\n")[0]
 check("answer has the time and seat", "09:35" in answer and "21A" in answer, out)
-check("answer has the right source", url + "flight.html" in out.stdout.split("Sources")[-1], out)
+listed = [line.strip() for line in out.stdout.split("Sources")[-1].splitlines() if "http" in line]
+check("answer has the right source first", listed[:1] == [url + "flight.html"], out)
 out = recallos("ask", "What is the phone number of my dentist?")
 check("no invented answer", "Sources (" not in out.stdout, out)
 

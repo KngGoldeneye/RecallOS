@@ -522,6 +522,22 @@ def test_answer_ignores_unknown_sources(store, cfg, monkeypatch):
     assert rag.answer(cfg, "q", hits)[1] == []
 
 
+def test_wrongly_cited_source_is_replaced(store, cfg):
+    cfg.ollama_url = "http://127.0.0.1:9"
+    trip = add(store, "Booking for Lisbon at 09:35 from Gate B12, seat 21A", title="Booking")
+    food = add(store, "Booking tab. Risotto from rice and mushrooms", title="Risotto")
+    hits = search.search(cfg, store, "booking").hits
+    by_id = {h.id: h for h in hits}
+
+    def ids(text, *cited):
+        return [h.id for h in rag.supporting(text, [by_id[i] for i in cited], hits)]
+
+    assert ids("You leave for Lisbon at 09:35 from Gate B12, seat 21A.", food) == [trip]
+    assert ids("You leave for Lisbon at 09:35.", food, trip) == [trip]
+    assert ids("Risotto with mushrooms, before Lisbon in seat 21A", trip, food) == [trip, food]
+    assert ids("Yes, twice.", food) == [food]  # nothing to go by
+
+
 # --- settings and command line ---
 
 @pytest.mark.parametrize("text", [
