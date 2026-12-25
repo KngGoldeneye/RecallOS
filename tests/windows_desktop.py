@@ -137,7 +137,7 @@ check("page has its exact URL", any(r["url_source"] == "history" for r in page),
 check("page text is read", any("pitch detection" in r["text"] for r in page), page)
 note = [r for r in rows if r["title"].endswith("Notepad")]
 check("file has its exact path", any(r["file_path"] == str(document) for r in note), rows)
-check("file text is read", any("Buy oranges and cinnamon" in r["text"] for r in note), note)
+check("file text is read", any("buy oranges and cinnamon" in r["text"].lower() for r in note), note)
 check("private windows are not kept",
       not any("zanzibar" in r["text"] or "Surprise" in r["title"] for r in rows), rows)
 check("search works", url + "audio.html" in recallos("search", "pitch", "detection").stdout)

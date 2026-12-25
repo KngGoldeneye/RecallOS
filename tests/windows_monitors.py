@@ -241,7 +241,7 @@ move("Surprise gift", 700, 300, 1300, 700)  # half on the main monitor, half on 
 other = root / "travel-plan.txt"
 other.write_text("Night train to Vienna")
 subprocess.Popen(["notepad.exe", str(other)])
-move("travel-plan", -700, 200, 500, 300)
+move("travel-plan", -500, 200, 460, 300)
 # On top of the console window of the CI machine, which is full of text.
 subprocess.Popen(["notepad.exe", str(document)])
 move("shopping-list", 20, 40, 560, 300)
@@ -258,6 +258,9 @@ set_scaling(LEFT, 125)
 time.sleep(3)
 print("monitors:", monitors())
 check("the scaling changed", (-1920, -200, 0, 880, 125) in monitors(), monitors())
+check("test windows do not cover each other",
+      frame("Trip details")[2] < frame("travel-plan")[0],
+      (frame("Trip details"), frame("travel-plan")))
 subprocess.Popen([*chrome, url + "table"])
 move("Timetable", 1500, 500, 1400, 900)
 time.sleep(8)
