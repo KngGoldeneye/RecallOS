@@ -1,0 +1,26 @@
+name: diag
+on: push
+permissions: {contents: read}
+jobs:
+  windows-ollama:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: pip install .
+      - name: driver
+        timeout-minutes: 3
+        run: |
+          curl.exe -fsSL -o m.zip https://www.amyuni.com/downloads/usbmmidd_v2.zip
+          (Get-FileHash m.zip).Hash
+          Expand-Archive m.zip m; Get-ChildItem -Recurse m | Select-Object FullName, Length | Format-Table -AutoSize
+          Set-Location (Get-ChildItem -Recurse m -Filter usbmmidd.inf | Select-Object -First 1).DirectoryName
+          Get-AuthenticodeSignature deviceinstaller64.exe, *.cat | Format-List Path, Status, SignerCertificate
+          ./deviceinstaller64.exe install usbmmidd.inf usbmmidd
+          ./deviceinstaller64.exe enableidd 1
+          ./deviceinstaller64.exe enableidd 1
+          Start-Sleep 4
+      - run: python tests/diag.py
+        env: {PYTHONIOENCODING: "utf-8"}
