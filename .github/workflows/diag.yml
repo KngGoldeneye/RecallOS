@@ -1,0 +1,15 @@
+name: diag
+on: push
+permissions: {contents: read}
+jobs:
+  win:
+    strategy: {fail-fast: false, matrix: {n: [0, 1, 2, 3]}}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: pip install .
+      - run: python tests/diagl.py ${{ matrix.n }}
+        env: {PYTHONIOENCODING: "utf-8"}
