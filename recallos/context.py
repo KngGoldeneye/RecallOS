@@ -3,11 +3,14 @@
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+from . import history
 
 
 @dataclass(frozen=True)
@@ -57,7 +60,8 @@ def _path_in_title(title: str) -> str:
     for match in re.finditer(r"(?:~?/|[A-Za-z]:\\)[^\0]*", title):
         text = re.split(r" [-–—|] ", match.group())[0].rstrip(" *)]")
         path = Path(text).expanduser()
-        if path.is_file():
+        # Terminals show the path of the program they run, which is not a document.
+        if path.suffix and path.suffix.lower() != ".exe" and path.is_file():
             return str(path)
     return ""
 
@@ -140,35 +144,191 @@ def _x11() -> Context:
 
 # --- Windows ---
 
-def _windows() -> Context:
+def _win32():
+    """user32, kernel32 and dwmapi with the types that 64-bit handles need."""
     import ctypes
     from ctypes import wintypes
 
-    user32 = ctypes.WinDLL("user32")
-    kernel32 = ctypes.WinDLL("kernel32")
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    dwmapi = ctypes.WinDLL("dwmapi")
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.QueryFullProcessImageNameW.argtypes = [
         wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    dwmapi.DwmGetWindowAttribute.argtypes = [
+        wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    return user32, kernel32, dwmapi
 
-    window = user32.GetForegroundWindow()
-    if not window:
-        return Context()
+
+def _describe_window(window, with_file: bool) -> Context:
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32, _ = _win32()
     buffer = ctypes.create_unicode_buffer(1024)
     user32.GetWindowTextW(window, buffer, 1024)
     title = " ".join(buffer.value.split())
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
-    app_path = ""
+    app_path = file_path = ""
     handle = kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
     if handle:
         size = wintypes.DWORD(1024)
         if kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
             app_path = buffer.value
+        if with_file:
+            file_path = _file_argument(handle, title)
         kernel32.CloseHandle(handle)
-    app = Path(app_path).name
-    return Context(app, title, file_path=_path_in_title(title), app_path=app_path)
+    if with_file:
+        file_path = _path_in_title(title) or file_path or _recent_file(title)
+    return Context(Path(app_path).name, title, file_path=file_path, app_path=app_path)
+
+
+def _windows() -> Context:
+    window = _win32()[0].GetForegroundWindow()
+    return _describe_window(window, with_file=True) if window else Context()
+
+
+def hidden_areas(cfg) -> list[tuple[tuple[int, int, int, int], bool]]:
+    """Which screen areas to black out, as steps of (rectangle, black?) to apply in order.
+
+    Private windows can be visible beside or behind the active one. Only Windows tells where
+    other windows are; elsewhere this is empty.
+    """
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32, _, dwmapi = _win32()
+    windows = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(window, _):
+        windows.append(window)
+        return True
+
+    user32.EnumWindows(visit, 0)  # front to back
+    active = user32.GetForegroundWindow()
+    steps = []
+    for window in windows:
+        if not user32.IsWindowVisible(window) or user32.IsIconic(window):
+            continue
+        cloaked, rect = wintypes.DWORD(), wintypes.RECT()
+        dwmapi.DwmGetWindowAttribute(window, 14, ctypes.byref(cloaked), 4)  # on another desktop
+        if cloaked.value or dwmapi.DwmGetWindowAttribute(  # 9 = visible frame, without shadow
+                window, 9, ctypes.byref(rect), ctypes.sizeof(rect)):
+            continue
+        box = (rect.left, rect.top, rect.right, rect.bottom)
+        if box[0] >= box[2] or box[1] >= box[3]:
+            continue
+        if window == active:
+            steps.append((box, False))
+        elif _hide_in_background(_describe_window(window, with_file=False), cfg):
+            steps.append((box, True))
+    # Paint back to front, so the active window covers what is behind it. Other windows do not
+    # uncover anything: an invisible overlay would otherwise reveal a private window below it.
+    steps.reverse()
+    return steps if any(black for _, black in steps) else []
+
+
+def _hide_in_background(ctx: Context, cfg) -> bool:
+    if not (ctx.app or ctx.title):
+        return False  # system surfaces without a name
+    # A background browser window cannot be checked against the history afterwards, as only the
+    # active window is recorded. It is captured when it becomes the active one.
+    return excluded(ctx, cfg) or (
+        history.hides_private(ctx.app) and not cfg.keep_unverified_pages)
+
+
+def _title_names(title: str, path: Path) -> bool:
+    """Whether a window title such as '*report.docx - Word' is about this file."""
+    title = title.lstrip("*\u25cf ").lower()
+    return any(
+        name and re.match(re.escape(name.lower()) + r"\*?( [-\u2013\u2014] |  |$)", title)
+        for name in (path.name, path.stem))
+
+
+def _file_argument(process, title: str) -> str:
+    """The file a program was started with, for example by a double-click."""
+    import ctypes
+    from ctypes import wintypes
+
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [("length", wintypes.USHORT), ("size", wintypes.USHORT),
+                    ("text", ctypes.c_void_p)]
+
+    ntdll, shell32 = ctypes.WinDLL("ntdll"), ctypes.WinDLL("shell32")
+    kernel32 = ctypes.WinDLL("kernel32")
+    ntdll.NtQueryInformationProcess.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG,
+        ctypes.POINTER(wintypes.ULONG)]
+    shell32.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    shell32.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    buffer = ctypes.create_string_buffer(70000)
+    needed = wintypes.ULONG()
+    if ntdll.NtQueryInformationProcess(  # 60 = ProcessCommandLineInformation
+            process, 60, buffer, len(buffer), ctypes.byref(needed)):
+        return ""
+    line = UnicodeString.from_buffer(buffer)
+    if not line.text or not line.length:
+        return ""
+    count = ctypes.c_int()
+    argv = shell32.CommandLineToArgvW(
+        ctypes.wstring_at(line.text, line.length // 2), ctypes.byref(count))
+    if not argv:
+        return ""
+    paths = [Path(argv[i]) for i in range(1, count.value)]
+    kernel32.LocalFree(argv)
+    return next((str(p) for p in paths
+                 if p.is_absolute() and _title_names(title, p) and p.is_file()), "")
+
+
+def _recent_file(title: str) -> str:
+    """The file in Windows' own list of recently opened files that the title names."""
+    folder = Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Recent"
+    links = []
+    for link in folder.glob("*.lnk"):
+        # The link is called 'report.docx.lnk', or 'report.lnk' when extensions are hidden.
+        if _title_names(title, Path(link.stem)):
+            links.append((link.stat().st_mtime, link))
+    for _, link in sorted(links, reverse=True):
+        target = link_target(link.read_bytes())
+        if target and _title_names(title, Path(target)) and Path(target).is_file():
+            return target
+    return ""
+
+
+def link_target(data: bytes) -> str:
+    """The local path inside a .lnk file (MS-SHLLINK), or ''."""
+    def string(offset: int, wide: bool) -> str:
+        if wide:
+            end = offset
+            while data[end : end + 2] not in (b"\0\0", b""):
+                end += 2
+            return data[offset:end].decode("utf-16-le", "replace")
+        return data[offset : data.index(b"\0", offset)].decode(
+            "mbcs" if sys.platform == "win32" else "latin-1", "replace")
+
+    try:
+        flags = struct.unpack_from("<I", data, 20)[0]
+        start = 76
+        if flags & 1:  # skip the item list
+            start += 2 + struct.unpack_from("<H", data, start)[0]
+        if not flags & 2:
+            return ""
+        _, header, info, _, base, _, suffix = struct.unpack_from("<7I", data, start)
+        if not info & 1:  # not on a local drive
+            return ""
+        wide = header >= 0x24
+        if wide:
+            base, suffix = struct.unpack_from("<2I", data, start + 28)
+        return string(start + base, wide) + string(start + suffix, wide)
+    except (struct.error, ValueError):
+        return ""

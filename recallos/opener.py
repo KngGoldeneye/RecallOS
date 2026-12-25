@@ -52,8 +52,11 @@ def open_capture(cfg, row, screenshot: bool = False) -> str:
                 _system_open(str(path))
                 return str(path)
         if row["app_path"] and Path(row["app_path"]).exists():
-            _launch(row["app_path"])
-            return row["app"]
+            try:
+                _launch(row["app_path"])
+                return row["app"]
+            except OSError:
+                pass  # for example a Microsoft Store app, which cannot be started by its path
     path = cfg.shots / row["shot"]
     _system_open(str(path))
     return f"screenshot {path}"

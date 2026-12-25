@@ -1,10 +1,11 @@
-"""Local OCR through Apple Vision (macOS) or Tesseract."""
+"""Local OCR through Windows OCR, Apple Vision or Tesseract."""
 
 import io
 import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from PIL import Image
 
@@ -22,7 +23,38 @@ def engine(choice: str) -> str:
             return "apple"
         except ImportError:
             pass
+    if sys.platform == "win32":
+        try:
+            _windows_engine()
+            return "windows"
+        except OcrError:
+            pass
     return "tesseract"
+
+
+def tesseract_path() -> str | None:
+    if found := shutil.which("tesseract"):
+        return found
+    # The Windows installer does not add itself to PATH.
+    for base in ("ProgramFiles", "LOCALAPPDATA"):
+        for folder in ("Tesseract-OCR", "Programs/Tesseract-OCR"):
+            path = Path(os.environ.get(base, "")) / folder / "tesseract.exe"
+            if path.is_file():
+                return str(path)
+    return None
+
+
+def problem(choice: str) -> str:
+    """Why text cannot be read, or ''."""
+    name = engine(choice)
+    if name == "tesseract" and not tesseract_path():
+        return "Tesseract is not installed (see README)"
+    if name == "windows":
+        try:
+            _windows_engine()
+        except OcrError as e:
+            return str(e)
+    return ""
 
 
 def png_bytes(image: Image.Image) -> bytes:
@@ -32,18 +64,27 @@ def png_bytes(image: Image.Image) -> bytes:
 
 
 def read(image: Image.Image, choice: str = "auto", language: str = "eng") -> str:
-    text = _apple(image) if engine(choice) == "apple" else _tesseract(image, language)
+    name = engine(choice)
+    if name == "windows":
+        text = _windows(image)
+    else:
+        text = _apple(image) if name == "apple" else _tesseract(image, language)
     lines = (" ".join(line.split()) for line in text.splitlines())
     return "\n".join(line for line in lines if any(c.isalnum() for c in line))
 
 
+def _enlarge(image: Image.Image) -> Image.Image:
+    """Double a normal-density screen: its text is too small to be read well."""
+    if image.width > 2000:
+        return image
+    return image.resize((image.width * 2, image.height * 2), Image.LANCZOS)
+
+
 def _tesseract(image: Image.Image, language: str) -> str:
-    exe = shutil.which("tesseract")
+    exe = tesseract_path()
     if not exe:
         raise OcrError("Tesseract is not installed")
-    image = image.convert("L")
-    if image.width <= 2000:  # normal-density screen: text is too small for Tesseract
-        image = image.resize((image.width * 2, image.height * 2), Image.LANCZOS)
+    image = _enlarge(image.convert("L"))
     try:
         done = subprocess.run(
             [exe, "stdin", "stdout", "-l", language],
@@ -56,6 +97,39 @@ def _tesseract(image: Image.Image, language: str) -> str:
     if done.returncode:
         raise OcrError(done.stderr.decode(errors="replace").strip() or "Tesseract failed")
     return done.stdout.decode(errors="replace")
+
+
+def _windows_engine():
+    try:
+        from winrt.windows.media.ocr import OcrEngine
+    except ImportError as e:
+        raise OcrError("Windows OCR needs Windows 10 or later and the winrt packages") from e
+    found = OcrEngine.try_create_from_user_profile_languages()
+    if found is None:
+        raise OcrError("Windows has no OCR for your languages; add one under Settings > Time &"
+                       " language > Language & region, or install Tesseract")
+    return found
+
+
+def _windows(image: Image.Image) -> str:
+    recognizer = _windows_engine()
+    from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
+    from winrt.windows.media.ocr import OcrEngine
+    from winrt.windows.storage.streams import DataWriter
+
+    limit = OcrEngine.max_image_dimension
+    image = _enlarge(image).convert("RGBA")
+    if max(image.size) > limit:
+        image.thumbnail((limit, limit))
+    writer = DataWriter()
+    writer.write_bytes(image.tobytes("raw", "BGRA"))
+    bitmap = SoftwareBitmap.create_copy_from_buffer(
+        writer.detach_buffer(), BitmapPixelFormat.BGRA8, image.width, image.height)
+    try:
+        result = recognizer.recognize_async(bitmap).get()
+    except OSError as e:
+        raise OcrError(f"Windows OCR failed: {e}") from e
+    return "\n".join(line.text for line in result.lines)
 
 
 def _apple(image: Image.Image) -> str:

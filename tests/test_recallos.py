@@ -1,6 +1,8 @@
+import os
 import sqlite3
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -121,7 +123,7 @@ def test_reset_embeddings_allows_another_dimension(store):
 def screen(monkeypatch):
     state = {"ctx": Context(app="editor", title="a"), "image": Image.new("RGB", (640, 360))}
     monkeypatch.setattr(context, "current", lambda: state["ctx"])
-    monkeypatch.setattr(daemon, "grab", lambda: state["image"])
+    monkeypatch.setattr(daemon, "grab", lambda: (state["image"], (0, 0)))
     return state
 
 
@@ -148,6 +150,27 @@ def test_private_windows_are_not_saved(cfg, store, screen, ctx):
     screen["ctx"] = ctx
     assert daemon.Capturer(cfg, store).tick() is None
     assert list(cfg.shots.iterdir()) == []
+
+
+def test_black_out_private_windows_around_the_active_one():
+    white = Image.new("RGB", (100, 100), "white")
+    # The second monitor is left of the main one, so the picture starts at -50.
+    out = daemon.black_out(white, (-50, 0), [
+        ((-50, 0, 10, 100), True), ((0, 0, 50, 50), False), ((40, 40, 500, 500), True)])
+    dark = {p: out.getpixel(p) == (0, 0, 0) for p in [(10, 10), (55, 10), (55, 80), (95, 45)]}
+    assert dark == {(10, 10): True, (55, 10): False, (55, 80): True, (95, 45): True}
+    assert out.getpixel((80, 80)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize("app, title, hide", [
+    ("chrome.exe", "Page - Google Chrome", True),  # might be incognito
+    ("firefox.exe", "Page \u2014 Mozilla Firefox Private Browsing", True),
+    ("firefox.exe", "Page \u2014 Mozilla Firefox", False),
+    ("1Password.exe", "", True),
+    ("notepad.exe", "a.txt - Notepad", False),
+])
+def test_background_windows_to_hide(cfg, app, title, hide):
+    assert context._hide_in_background(Context(app=app, title=title), cfg) is hide
 
 
 def test_switch_to_private_window_during_capture(cfg, store, screen, monkeypatch):
@@ -213,6 +236,39 @@ def test_chunks_cover_everything():
     assert set(" ".join(chunks).split()) >= set(words)
     assert max(map(len, chunks)) <= 1000
     assert daemon.chunk("x" * 5000) and daemon.chunk("") == []
+
+
+def test_locked_screenshot_is_removed_later(cfg, store, monkeypatch):
+    cid = add(store, "secret")
+    shot = store.shots / store.get(cid)["shot"]
+    os.utime(shot, (1, 1))
+    real = Path.unlink
+    monkeypatch.setattr(Path, "unlink", lambda *a, **k: (_ for _ in ()).throw(PermissionError()))
+    store.delete([cid])
+    assert shot.exists() and not store.remove_orphans()
+    monkeypatch.setattr(Path, "unlink", real)
+    keep = add(store, "keep")
+    os.utime(store.shots / store.get(keep)["shot"], (1, 1))
+    assert store.remove_orphans()
+    assert [f.name for f in cfg.shots.iterdir()] == [store.get(keep)["shot"]]
+
+
+@pytest.mark.parametrize("title, path, match", [
+    ("notes.txt - Notepad", "notes.txt", True),
+    ("*notes.txt - Notepad", "notes.txt", True),
+    ("report - Word", "report.docx", True),
+    ("report.docx  -  Compatibility Mode - Word", "report.docx", True),
+    ("app.py - project - Visual Studio Code", "app.py", True),
+    ("report final - Word", "report.docx", False),
+    ("Inbox - Outlook", "report.docx", False),
+])
+def test_title_names_file(title, path, match):
+    assert context._title_names(title, Path(path)) is match
+
+
+def test_link_target_ignores_garbage():
+    assert context.link_target(b"") == ""
+    assert context.link_target(b"\xff" * 100) == ""
 
 
 # --- URLs ---

@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -183,9 +184,26 @@ class Store:
                     self.con.execute("DELETE FROM fts WHERE rowid = ?", (cid,))
                     self.con.execute("DELETE FROM captures WHERE id = ?", (cid,))
         for shot in shots:
-            (self.shots / shot).unlink(missing_ok=True)
+            self._remove_shot(self.shots / shot)
         self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return len(shots)
+
+    @staticmethod
+    def _remove_shot(path: Path) -> bool:
+        try:
+            path.unlink(missing_ok=True)
+        except PermissionError:
+            # Windows refuses while the daemon or a viewer has it open: remove_orphans() will
+            # get it later.
+            return False
+        return True
+
+    def remove_orphans(self) -> bool:
+        """Delete screenshots that no capture refers to. False if some could not be deleted."""
+        limit = time.time() - 60  # newer ones may be about to be added
+        files = [f for f in self.shots.iterdir() if f.stat().st_mtime < limit]
+        known = {r[0] for r in self.con.execute("SELECT shot FROM captures")}
+        return all([self._remove_shot(f) for f in files if f.name not in known])
 
     # --- reading ---
     def get(self, capture_id: int):
