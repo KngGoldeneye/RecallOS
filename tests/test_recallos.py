@@ -137,9 +137,11 @@ def test_reset_embeddings_allows_another_dimension(store):
 
 @pytest.fixture
 def screen(monkeypatch):
-    state = {"ctx": Context(app="editor", title="a"), "image": Image.new("RGB", (640, 360))}
+    state = {"ctx": Context(app="editor", title="a"), "image": Image.new("RGB", (640, 360)),
+             "areas": [(0, 0, 640, 360, 1.0)]}
     monkeypatch.setattr(context, "current", lambda: state["ctx"])
-    monkeypatch.setattr(daemon, "grab", lambda: (state["image"], (0, 0)))
+    monkeypatch.setattr(daemon, "grab", lambda: daemon.Shot(
+        state["image"], (0, 0), list(state["areas"])))
     return state
 
 
@@ -166,6 +168,82 @@ def test_private_windows_are_not_saved(cfg, store, screen, ctx):
     screen["ctx"] = ctx
     assert daemon.Capturer(cfg, store).tick() is None
     assert list(cfg.shots.iterdir()) == []
+
+
+def test_small_change_on_one_of_several_monitors(cfg, store, screen):
+    screen["image"] = Image.new("RGB", (4 * 640, 360))
+    screen["areas"] = [(i * 640, 0, (i + 1) * 640, 360, 1.0) for i in range(4)]
+    c = daemon.Capturer(cfg, store)
+    assert c.tick() and not c.tick()
+    # 0.7% of the last monitor, which is less than 0.2% of the whole desktop.
+    screen["image"] = screen["image"].copy()
+    screen["image"].paste((255, 255, 255), (2000, 100, 2080, 120))
+    assert c.tick()
+    screen["areas"] = screen["areas"][:3]  # a monitor was unplugged
+    assert c.tick()
+
+
+def test_active_monitor_comes_first():
+    left, right = (0, 0, 100, 100, 1.0), (100, 0, 300, 150, 1.5)
+    shot = daemon.Shot(None, (-100, 0), [left, right])
+    assert daemon.active_first(shot, (-20, 10, 150, 90)) and shot.areas == [right, left]
+    assert daemon.active_first(shot, (-90, 10, 5, 90)) and shot.areas == [left, right]
+    assert not daemon.active_first(shot, None)
+
+
+def test_monitors_are_read_one_by_one(cfg, store, monkeypatch):
+    image = Image.new("RGB", (300, 100))
+    image.paste((255, 255, 255), (100, 0, 300, 100))
+    image.save(cfg.shots / "a.png")
+    cid = store.add_capture(1.0, "a.png", Context(app="x", title="t"),
+                            [(100, 0, 300, 100, 1.5), (0, 0, 100, 100, 1.0)], True)
+    seen = []
+    monkeypatch.setattr(daemon.ocr, "read", lambda im, engine, language, scale:
+                        seen.append((im.size, im.getpixel((5, 5))[0], scale)) or f"at {scale}")
+    daemon.Indexer(cfg, store).step()
+    assert seen == [((200, 100), 255, 1.5), ((100, 100), 0, 1.0)]
+    row = store.get(cid)
+    assert (row["text"], row["front_chars"]) == ("at 1.5\nat 1.0", 6)
+
+
+def test_picture_beside_a_full_monitor_is_described(cfg, store, monkeypatch):
+    for front_known in (True, False):
+        name = f"{front_known}.png"
+        Image.new("RGB", (20, 10)).save(cfg.shots / name)
+        cid = store.add_capture(1.0, name, Context(app="x", title=name), [], front_known)
+        store.set_text(cid, "x" * 5000, "", "", 10)
+        store.set_embeddings(cid, cfg.embed_model, ["x"], [[1.0]])
+    indexer = daemon.Indexer(cfg, store)
+    monkeypatch.setattr(indexer.ollama, "models", lambda: {cfg.vision_model})
+    monkeypatch.setattr(indexer.ollama, "describe", lambda *a: "")
+    while indexer.step():
+        pass
+    assert [r[0] for r in store.con.execute("SELECT vision_done FROM captures")] == [1, 0]
+
+
+@pytest.mark.parametrize("scale, size", [(1, (200, 100)), (1.25, (160, 80)), (2, (100, 50)),
+                                         (3, (100, 50))])
+def test_enlarge_by_scaling(scale, size):
+    assert ocr._enlarge(Image.new("L", (100, 50)), scale).size == size
+
+
+def test_database_from_first_version_is_upgraded(cfg):
+    with sqlite3.connect(cfg.db_path) as con:
+        con.execute("CREATE TABLE captures (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,"
+                    " last_ts REAL NOT NULL, app TEXT NOT NULL DEFAULT '',"
+                    " title TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',"
+                    " url_source TEXT NOT NULL DEFAULT '', file_path TEXT NOT NULL DEFAULT '',"
+                    " app_path TEXT NOT NULL DEFAULT '', shot TEXT NOT NULL,"
+                    " text TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',"
+                    " stage INTEGER NOT NULL DEFAULT 0, vision_done INTEGER NOT NULL DEFAULT 0)")
+        con.execute("INSERT INTO captures (ts, last_ts, shot) VALUES (1, 1, 'a.webp')")
+    con.close()
+    for _ in range(2):
+        store = Store(cfg.db_path, cfg.shots)
+        row = store.get(1)
+        store.close()
+    size = [p.size for p, _ in daemon.parts(Image.new("RGB", (30, 20)), row)]
+    assert size == [(30, 20)]
 
 
 def test_black_out_private_windows_around_the_active_one():

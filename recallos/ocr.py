@@ -64,7 +64,10 @@ def png_bytes(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def read(image: Image.Image, choice: str = "auto", language: str = "eng") -> str:
+def read(image: Image.Image, choice: str = "auto", language: str = "eng",
+         scale: float = 1.0) -> str:
+    """The text in a picture of a screen with this display scaling (1.5 = 150%)."""
+    image = _enlarge(image, scale)
     name = engine(choice)
     if name == "windows":
         text = _windows(image)
@@ -74,18 +77,20 @@ def read(image: Image.Image, choice: str = "auto", language: str = "eng") -> str
     return "\n".join(line for line in lines if any(c.isalnum() for c in line))
 
 
-def _enlarge(image: Image.Image) -> Image.Image:
-    """Double a normal-density screen: its text is too small to be read well."""
-    if image.width > 2000:
+def _enlarge(image: Image.Image, scale: float) -> Image.Image:
+    """Bring text to the size it has at 200%: at 100% it is too small to be read well."""
+    if scale >= 2:
         return image
-    return image.resize((image.width * 2, image.height * 2), Image.LANCZOS)
+    factor = 2 / scale
+    return image.resize((round(image.width * factor), round(image.height * factor)),
+                        Image.LANCZOS)
 
 
 def _tesseract(image: Image.Image, language: str) -> str:
     exe = tesseract_path()
     if not exe:
         raise OcrError("Tesseract is not installed")
-    image = _enlarge(image.convert("L"))
+    image = image.convert("L")
     try:
         done = subprocess.run(
             [exe, "stdin", "stdout", "-l", language],
@@ -119,7 +124,7 @@ def _windows(image: Image.Image) -> str:
     from winrt.windows.storage.streams import DataWriter
 
     limit = OcrEngine.max_image_dimension
-    image = _enlarge(image).convert("RGBA")
+    image = image.convert("RGBA")
     if max(image.size) > limit:
         image.thumbnail((limit, limit))
     writer = DataWriter()

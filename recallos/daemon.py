@@ -1,10 +1,12 @@
 """Background capture: one thread watches the screen, another reads and indexes captures."""
 
+import json
 import logging
 import os
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -74,13 +76,47 @@ def paused(home: Path) -> bool:
 
 # --- capture ---
 
-def grab() -> tuple[Image.Image, tuple[int, int]]:
-    """A picture of all monitors, and the screen position of its top left corner."""
-    with mss.mss() as screen:
-        area = screen.monitors[0]  # 0 = all monitors together
-        shot = screen.grab(area)
+@dataclass
+class Shot:
+    """A picture of all monitors together."""
+    image: Image.Image
+    origin: tuple[int, int]  # screen position of its top left corner
+    # Each monitor as (left, top, right, bottom, display scaling), in pixels of the image.
+    areas: list[tuple[int, int, int, int, float]]
+
+
+def grab() -> Shot:
+    with getattr(mss, "MSS", mss.mss)() as screen:
+        whole, *monitors = screen.monitors  # the first entry is all monitors together
+        shot = screen.grab(whole)
         image = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-        return image, (area["left"], area["top"])
+    ratio = image.width / whole["width"]  # above 1 on high-density Macs
+    areas = []
+    for m in monitors:
+        x, y = m["left"] - whole["left"], m["top"] - whole["top"]
+        box = [round(v * ratio) for v in (x, y, x + m["width"], y + m["height"])]
+        scale = context.monitor_scale(m["left"], m["top"])
+        if scale is None:  # not told: guess from the size
+            scale = ratio if ratio > 1 else 1.0 if m["width"] <= 2000 else 2.0
+        if (*box, scale) not in areas:  # mirrored monitors are listed twice
+            areas.append((*box, scale))
+    return Shot(image, (whole["left"], whole["top"]),
+                areas or [(0, 0, *image.size, 1.0 if image.width <= 2000 else 2.0)])
+
+
+def active_first(shot: Shot, frame) -> bool:
+    """Put the monitor with the active window first. False if it is not known."""
+    if frame is None:
+        return False
+    x, y = shot.origin
+
+    def overlap(area) -> int:
+        width = min(area[2], frame[2] - x) - max(area[0], frame[0] - x)
+        height = min(area[3], frame[3] - y) - max(area[1], frame[1] - y)
+        return max(width, 0) * max(height, 0)
+
+    shot.areas.sort(key=overlap, reverse=True)
+    return True
 
 
 def black_out(image: Image.Image, origin: tuple[int, int], steps) -> Image.Image:
@@ -95,20 +131,25 @@ def black_out(image: Image.Image, origin: tuple[int, int], steps) -> Image.Image
     return result
 
 
-def thumbnail(image: Image.Image) -> Image.Image:
-    return image.convert("L").resize((160, 90), Image.BOX)
+def thumbnails(image: Image.Image, areas) -> dict:
+    """A small grey picture of each monitor, by its place."""
+    return {a[:4]: image.crop(a[:4]).convert("L").resize((160, 90), Image.BOX) for a in areas}
 
 
-def changed_share(a: Image.Image, b: Image.Image) -> float:
-    counts = ImageChops.difference(a, b).histogram()
-    return sum(counts[11:]) / (160 * 90)
+def changed_share(old: dict, new: dict) -> float:
+    """The changed share of the monitor that changed most; 1 if the monitors are not the same."""
+    if old.keys() != new.keys():
+        return 1.0
+    return max(sum(ImageChops.difference(old[k], new[k]).histogram()[11:]) / (160 * 90)
+               for k in new)
 
 
 class Capturer:
     def __init__(self, cfg, store: Store):
+        context.use_real_pixels()
         self.cfg, self.store = cfg, store
         self.last_id = None
-        self.last_thumb = None
+        self.last_thumbs = {}
         self.last_window = None
         self.last_ts = 0.0
 
@@ -120,23 +161,24 @@ class Capturer:
         if context.excluded(ctx, self.cfg):
             return None
         hidden = context.hidden_areas(self.cfg)
-        image, origin = grab()
+        shot, frame = grab(), context.active_frame()
         # The user may have switched to an excluded window while the picture was taken.
         after = context.current()
         if (after.app, after.title) != (ctx.app, ctx.title):
             return None
         if context.hidden_areas(self.cfg) != hidden:
             return None  # a private window appeared or moved meanwhile
-        image = black_out(image, origin, hidden)
+        front_known = active_first(shot, frame)
+        image = black_out(shot.image, shot.origin, hidden)
 
         now = time.time()
-        thumb = thumbnail(image)
+        thumbs = thumbnails(image, shot.areas)
         window = (ctx.app, ctx.title, ctx.url)
         if (
             self.last_id is not None
             and window == self.last_window
             and now - self.last_ts < GAP + self.cfg.interval
-            and changed_share(thumb, self.last_thumb) < self.cfg.change_threshold
+            and changed_share(self.last_thumbs, thumbs) < self.cfg.change_threshold
         ):
             self.last_ts = now
             self.store.touch(self.last_id, now)
@@ -145,12 +187,15 @@ class Capturer:
         name = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{time.time_ns() % 10**9:09}"
         path = self.cfg.shots / f"{name}.webp"
         # Very wide multi-monitor desktops can exceed WebP's size limit.
+        areas = shot.areas
         if max(image.size) > 16383:
+            width = image.width
             image.thumbnail((16383, 16383))
+            areas = [tuple(v * image.width / width for v in a) for a in areas]
         image.save(path, "WEBP", quality=80, method=2)
         path.chmod(0o600)
-        self.last_id = self.store.add_capture(now, path.name, ctx)
-        self.last_thumb, self.last_window, self.last_ts = thumb, window, now
+        self.last_id = self.store.add_capture(now, path.name, ctx, areas, front_known)
+        self.last_thumbs, self.last_window, self.last_ts = thumbs, window, now
         return self.last_id
 
 
@@ -170,6 +215,15 @@ def chunk(text: str, size: int = 1000, overlap: int = 150) -> list[str]:
             break
         start = end - overlap
     return chunks
+
+
+def parts(image: Image.Image, row):
+    """The monitors in a saved screenshot, the active one first, each with its scaling."""
+    areas = json.loads(row["areas"] or "[]")
+    if not areas:  # saved by an older version
+        areas = [(0, 0, *image.size, 1.0 if image.width <= 2000 else 2.0)]
+    for *box, scale in areas:
+        yield image.crop([round(v) for v in box]), scale
 
 
 class Indexer:
@@ -218,17 +272,21 @@ class Indexer:
                 return True
             try:
                 with Image.open(self.cfg.shots / row["shot"]) as image:
-                    text = ocr.read(image, self.cfg.ocr, self.cfg.ocr_language)
+                    # One monitor at a time: each has its own text size, and lines must not run
+                    # on from one to the next.
+                    texts = [ocr.read(part, self.cfg.ocr, self.cfg.ocr_language, scale)
+                             for part, scale in parts(image, row)]
             except (OSError, UnidentifiedImageError, ocr.OcrError) as e:
                 log.error("capture %d could not be read: %s", row["id"], e)
                 self.skip.add(row["id"])
                 return True
+            text = "\n".join(t for t in texts if t)
             if needs_history and not url and (url := history.from_text(text)):
                 source = "ocr"
             if context.url_excluded(url, self.cfg):
                 self.store.delete([row["id"]])
             else:
-                self.store.set_text(row["id"], text, url, source)
+                self.store.set_text(row["id"], text, url, source, len(texts[0]))
             return True
         return False
 
@@ -251,7 +309,8 @@ class Indexer:
                 return True
             if self.cfg.vision != "off" and self.cfg.vision_model:
                 sparse = "" if self.cfg.vision == "always" else \
-                    f" AND length(text) < {SPARSE_TEXT}"
+                    " AND CASE front_known WHEN 1 THEN front_chars ELSE length(text) END" \
+                    f" < {SPARSE_TEXT}"
                 rows = self._next(f"stage > 0 AND vision_done = 0{sparse}", self.retry)
                 if rows and self.cfg.vision_model in self.ollama.models():
                     row = rows[0]
@@ -272,7 +331,7 @@ class Indexer:
 
     def _describe(self, row):
         with Image.open(self.cfg.shots / row["shot"]) as image:
-            image = image.convert("RGB")
+            image = next(parts(image, row))[0].convert("RGB")  # the active monitor
             image.thumbnail((1280, 1280))
             description = self.ollama.describe(self.cfg.vision_model, ocr.png_bytes(image))
         self.store.set_description(row["id"], description)

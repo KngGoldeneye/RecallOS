@@ -194,6 +194,63 @@ def _windows() -> Context:
     return _describe_window(window, with_file=True) if window else Context()
 
 
+def use_real_pixels():
+    """Tell Windows that this process handles display scaling itself.
+
+    Otherwise window positions are given in scaled units that do not match the screenshot.
+    """
+    if sys.platform == "win32":
+        import ctypes
+        # -4 = per monitor, version 2
+        ctypes.WinDLL("user32").SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+
+
+def monitor_scale(left: int, top: int) -> float | None:
+    """The display scaling (1.5 = 150%) of the monitor at this position, where known."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32, shcore = ctypes.WinDLL("user32"), ctypes.WinDLL("shcore")
+    user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    user32.MonitorFromPoint.restype = wintypes.HMONITOR
+    shcore.GetDpiForMonitor.argtypes = [
+        wintypes.HMONITOR, ctypes.c_int, ctypes.POINTER(wintypes.UINT),
+        ctypes.POINTER(wintypes.UINT)]
+    x, y = wintypes.UINT(), wintypes.UINT()
+    monitor = user32.MonitorFromPoint(wintypes.POINT(left, top), 2)  # 2 = nearest
+    if shcore.GetDpiForMonitor(monitor, 0, ctypes.byref(x), ctypes.byref(y)):
+        return None
+    return x.value / 96
+
+
+def _frame(window) -> tuple[int, int, int, int] | None:
+    """The visible frame of a window, without its shadow. None if it is not on screen."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, _, dwmapi = _win32()
+    if not user32.IsWindowVisible(window) or user32.IsIconic(window):
+        return None
+    cloaked, rect = wintypes.DWORD(), wintypes.RECT()
+    dwmapi.DwmGetWindowAttribute(window, 14, ctypes.byref(cloaked), 4)  # on another desktop
+    if cloaked.value or dwmapi.DwmGetWindowAttribute(
+            window, 9, ctypes.byref(rect), ctypes.sizeof(rect)):
+        return None
+    if rect.left >= rect.right or rect.top >= rect.bottom:
+        return None
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+def active_frame() -> tuple[int, int, int, int] | None:
+    """Where the active window is on the screen, if the system tells."""
+    if sys.platform != "win32":
+        return None
+    window = _win32()[0].GetForegroundWindow()
+    return _frame(window) if window else None
+
+
 def hidden_areas(cfg) -> list[tuple[tuple[int, int, int, int], bool]]:
     """Which screen areas to black out, as steps of (rectangle, black?) to apply in order.
 
@@ -205,7 +262,7 @@ def hidden_areas(cfg) -> list[tuple[tuple[int, int, int, int], bool]]:
     import ctypes
     from ctypes import wintypes
 
-    user32, _, dwmapi = _win32()
+    user32 = _win32()[0]
     windows = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -217,15 +274,8 @@ def hidden_areas(cfg) -> list[tuple[tuple[int, int, int, int], bool]]:
     active = user32.GetForegroundWindow()
     steps = []
     for window in windows:
-        if not user32.IsWindowVisible(window) or user32.IsIconic(window):
-            continue
-        cloaked, rect = wintypes.DWORD(), wintypes.RECT()
-        dwmapi.DwmGetWindowAttribute(window, 14, ctypes.byref(cloaked), 4)  # on another desktop
-        if cloaked.value or dwmapi.DwmGetWindowAttribute(  # 9 = visible frame, without shadow
-                window, 9, ctypes.byref(rect), ctypes.sizeof(rect)):
-            continue
-        box = (rect.left, rect.top, rect.right, rect.bottom)
-        if box[0] >= box[2] or box[1] >= box[3]:
+        box = _frame(window)
+        if box is None:
             continue
         if window == active:
             steps.append((box, False))
