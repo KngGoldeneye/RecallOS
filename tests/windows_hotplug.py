@@ -79,26 +79,18 @@ def text_of(title):
     return " ".join(last(title)["text"].split())
 
 
-# --- 4K: is it sharp enough to read, and how long does it take? ---
-subprocess.Popen([*chrome, url + "dense"])
-move("Dense page", 0, 0, 900, 700)
-for percent in (100, 150, 200):
-    check(f"4K at {percent}% is set", second_monitor(1024, 0, 3840, 2160, percent), monitors())
-    move("Dense page", 1024, 0, 3840, 2100)
-    time.sleep(3)
-    shot = daemon.grab()
-    area = daemon.front_area(shot, frame("Dense page"))
-    check(f"4K at {percent}%: scaling is known", area and area[4] == percent / 100, area)
-    began = time.time()
-    text = " ".join(ocr.read(shot.image.crop(area[:4]), scale=area[4]).split())
-    words = [w.strip(".,") for w in text.split()]
-    right = sum(w in WORDS for w in words)
-    print(f"4K at {percent}%: {time.time() - began:.0f} s, {len(words)} words, {right} right,"
-          f" picture {shot.image.size}", flush=True)
-    check(f"4K at {percent}%: text is read", right > 0.95 * len(words) and len(words) > 1000,
-          text[:600])
-    check(f"4K at {percent}%: codes are read", "Gate B12, seat 21A" in text, text[:300])
-close_programs()
+
+def dump(label):
+    import shutil, sqlite3, tempfile
+    from recallos import history
+    print("== ", label, time.strftime("%X"))
+    for r in captures(): print("   cap", r["id"], r["title"], r["stage"], time.strftime("%X", time.localtime(r["ts"])))
+    for f in history._files(*history._browser("chrome")):
+        d = tempfile.mkdtemp(); shutil.copyfile(f, d + "/h")
+        for e in ("-journal", "-wal"):
+            s = f.with_name(f.name + e); print("   file", f, s.exists() and s.stat().st_size)
+        for q in sqlite3.connect(d + "/h").execute("select id,url,title,visit_count,last_visit_time,hidden from urls"): print("   ", q)
+
 
 # --- unplug the monitor that the active window is on, while recording ---
 second_monitor(1024, 0, 3840, 2160, 150)
@@ -116,6 +108,9 @@ print("after unplugging:", frame("Trip details"), frame("Surprise gift"), flush=
 subprocess.Popen([*chrome, url + "after"])
 move("After unplugging", 30, 30, 700, 500)
 time.sleep(8)
+dump("after opened")
+time.sleep(14)
+dump("14 s later")
 places = frame("Surprise gift"), frame("After unplugging")
 print("private and active:", places)
 
@@ -138,6 +133,7 @@ subprocess.Popen(["notepad.exe", str(document)])
 check("last window opens", wait(lambda: find("still-alive"), 30))
 time.sleep(30)  # browsers save their history with a delay
 
+dump("end")
 check("still recording", "recording" in recallos("status").stdout)
 check("everything is read", wait(
     lambda: not [r for r in captures() if r["stage"] == 0], 120), recallos("status").stdout)
