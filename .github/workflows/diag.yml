@@ -31,5 +31,6 @@ jobs:
           C:\apps\RecallOS\recallos.exe --version
           C:\apps\RecallOS\recallos.exe doctor
           $env:RECALLOS_EXE = "C:\apps\RecallOS\recallos.exe"
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
           python tests/windows_ollama.py
           "ollama test exit $LASTEXITCODE"
