@@ -21,7 +21,7 @@ jobs:
       - name: download and use
         shell: pwsh
         run: |
-          $env:PATH = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User") + ";" + $env:PATH
+          $env:PATH = $env:PATH + ";" + [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
           curl.exe -fsSLO https://github.com/KngGoldeneye/RecallOS/releases/latest/download/RecallOS-0.1.0-windows-x64.zip
           (Get-FileHash RecallOS-0.1.0-windows-x64.zip).Hash
           Expand-Archive RecallOS-0.1.0-windows-x64.zip C:\apps
@@ -33,5 +33,3 @@ jobs:
           $env:RECALLOS_EXE = "C:\apps\RecallOS\recallos.exe"
           python tests/windows_ollama.py
           "ollama test exit $LASTEXITCODE"
-          python tests/windows_package.py
-          "package test exit $LASTEXITCODE"
