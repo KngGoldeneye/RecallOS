@@ -1,0 +1,37 @@
+name: diag
+on: push
+permissions: {contents: read}
+jobs:
+  user:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: pip install .
+      - name: install as in the notes
+        timeout-minutes: 10
+        run: |
+          winget --version
+          winget install UB-Mannheim.TesseractOCR Ollama.Ollama --accept-source-agreements --accept-package-agreements --disable-interactivity | Select-String -NotMatch '^\s*[-\\|/]?\s*$|█|▒'
+          "exit $LASTEXITCODE"
+          winget list --id Ollama.Ollama --disable-interactivity | Select-Object -Last 2
+          exit 0
+      - name: download and use
+        shell: pwsh
+        run: |
+          $env:PATH = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User") + ";" + $env:PATH
+          curl.exe -fsSLO https://github.com/KngGoldeneye/RecallOS/releases/latest/download/RecallOS-0.1.0-windows-x64.zip
+          (Get-FileHash RecallOS-0.1.0-windows-x64.zip).Hash
+          Expand-Archive RecallOS-0.1.0-windows-x64.zip C:\apps
+          Get-ChildItem C:\apps\RecallOS | Format-Table Name, Length
+          Start-Sleep 5
+          foreach ($m in "nomic-embed-text","llama3.2:3b","qwen3-vl:2b-instruct") { ollama pull $m *> $null; "$m $LASTEXITCODE" }
+          C:\apps\RecallOS\recallos.exe --version
+          C:\apps\RecallOS\recallos.exe doctor
+          $env:RECALLOS_EXE = "C:\apps\RecallOS\recallos.exe"
+          python tests/windows_ollama.py
+          "ollama test exit $LASTEXITCODE"
+          python tests/windows_package.py
+          "package test exit $LASTEXITCODE"
