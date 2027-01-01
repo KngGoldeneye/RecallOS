@@ -625,6 +625,7 @@ def test_open_shows_folder_for_scripts(cfg, tmp_path, monkeypatch):
     opened = []
     monkeypatch.setattr(opener, "_system_open", opened.append)
     row = {"url": "", "url_source": "", "app_path": "", "shot": "s.webp"}
+    (cfg.shots / "s.webp").touch()
     script, note = tmp_path / "run.sh", tmp_path / "note.txt"
     script.touch()
     note.touch()
@@ -717,6 +718,68 @@ def test_welcome_asks_before_recording(cfg, monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda text: "y")
     cli.welcome(cfg)
     assert started
+
+
+@pytest.fixture
+def old_and_new(cfg, store, monkeypatch):
+    monkeypatch.setenv("RECALLOS_HOME", str(cfg.home))
+    now = time.time()
+    ids = [add(store, text, now - days * 86400, [1.0, 0.0], app=app)
+           for text, days, app in (("alpha", 40, "chrome"), ("beta", 10, "code"),
+                                   ("gamma", 0, "chrome"))]
+    unread = store.add_capture(now - 50 * 86400, "unread.webp", Context(app="x", title="t"))
+    (cfg.shots / "unread.webp").write_bytes(b"x")
+    return ids, unread
+
+
+def pictures_left(cfg, store, ids):
+    left = [bool(store.get(i)["shot"]) for i in ids]
+    assert sum(left) == len([f for f in cfg.shots.iterdir() if f.name != "unread.webp"])
+    return left
+
+
+def test_cleanup_keeps_the_text(cfg, store, old_and_new):
+    ids, unread = old_and_new
+    assert cli.main(["cleanup", "--older-than", "30d", "-y"]) == 0
+    assert pictures_left(cfg, store, ids) == [False, True, True]
+    assert (cfg.shots / "unread.webp").exists()  # its text would be lost
+    assert store.keyword(["alpha"], 5) == [ids[0]]
+    assert ids[0] in [i for i, *_ in store.semantic([1.0, 0.0], 5)]
+    # Everything else copes with a capture that has no picture.
+    with pytest.raises(RuntimeError):
+        opener.open_capture(cfg, store.get(ids[0]), screenshot=True)
+    assert store.oldest_beyond(0) == [unread, *ids[1:]]
+    assert store.remove_orphans() and store.delete([ids[0]]) == 1 and cfg.shots.is_dir()
+
+
+def test_cleanup_by_app_and_with_text(cfg, store, old_and_new):
+    ids, _ = old_and_new
+    assert cli.main(["cleanup", "--app", "Chrome", "--older-than", "1w", "--with-text", "-y"]) == 0
+    assert store.get(ids[0]) is None and store.get(ids[1]) and store.get(ids[2])
+    assert cli.main(["cleanup", "--app", "code", "-y"]) == 0
+    assert pictures_left(cfg, store, ids[1:]) == [False, True]
+
+
+@pytest.mark.parametrize("answers, left", [
+    (["2", "y"], [False, False, True]), (["3", "y"], [False, False, False]),
+    (["2", "n"], [True] * 3), ([""], [True] * 3), (["9"], [True] * 3), (["x"], [True] * 3),
+])
+def test_cleanup_asks(cfg, store, old_and_new, monkeypatch, capsys, answers, left):
+    replies = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda text: next(replies))
+    cli.main(["cleanup"])
+    assert pictures_left(cfg, store, old_and_new[0]) == left
+    out = capsys.readouterr().out
+    assert "chrome" in out and "1 more picture(s) are left out" in out
+
+
+def test_cleaned_picture_is_not_described(cfg, store, old_and_new, monkeypatch):
+    cli.main(["cleanup", "--app", "c", "-y"])
+    (cfg.shots / "unread.webp").unlink()
+    indexer = daemon.Indexer(cfg, store)
+    monkeypatch.setattr(indexer.ollama, "models", lambda: {cfg.vision_model})
+    monkeypatch.setattr(indexer, "_describe", lambda row: pytest.fail("it has no picture"))
+    indexer._model_step()
 
 
 def test_forget_command(cfg, store, monkeypatch):

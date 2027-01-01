@@ -58,5 +58,7 @@ def open_capture(cfg, row, screenshot: bool = False) -> str:
             except OSError:
                 pass  # for example a Microsoft Store app, which cannot be started by its path
     path = cfg.shots / row["shot"]
+    if not row["shot"] or not path.is_file():
+        raise RuntimeError("the picture of this capture was deleted")
     _system_open(str(path))
     return f"screenshot {path}"

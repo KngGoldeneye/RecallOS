@@ -93,6 +93,7 @@ not allow background screenshots.
 | `recallos ask "..."` | Get an answer with sources; add `--open` to open the first one |
 | `recallos open 42` | Reopen the URL, file or app; `--screenshot` shows the picture |
 | `recallos forget --last 15m` | Delete for good; also by number, `--app` or `--all` |
+| `recallos cleanup` | Free disk space: delete old pictures but keep their text searchable |
 
 Searches understand phrases such as *yesterday at 3pm*, *on Tuesday*, *3 days ago*, *last weekend*,
 *since Monday*, *dec 3* and *in June*. Without Ollama, `search` still works by keyword, and new captures are embedded once
@@ -136,7 +137,8 @@ Your captures can contain anything that was on your screen. Please know what is 
   have *also* visited normally is not caught by this.
 - Safari does not reveal private windows. Exclude Safari or pause if you use them.
 - Captures are deleted after 90 days (`retention_days`), and the oldest ones earlier if the screenshots
-  take more than 20 GB (`max_screenshots_gb`).
+  take more than 20 GB (`max_screenshots_gb`). `recallos cleanup --older-than 30d` deletes only
+  pictures; add `--with-text` to delete their text as well.
 
 Recording other people, such as in video calls, may need their consent where you live.
 

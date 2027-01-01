@@ -73,6 +73,12 @@ check("text is read by Tesseract", wait(lambda: any(
     "Gate B12, seat 21A" in " ".join(r["text"].split()) for r in captures()), 60),
     [r["text"] for r in captures()])
 check("search works", "ticket.txt" in recallos("search", "seat 21A").stdout)
+# While it records, so some files may be in use.
+check("all is read", wait(lambda: " 0 for OCR" in recallos("status").stdout, 60))
+check("cleanup works", recallos("cleanup", "--older-than", "0m", "-y").returncode == 0)
+check("text is still found", "ticket.txt" in recallos("search", "seat 21A").stdout)
+shown = recallos("open", "--screenshot", "1")
+check("deleted picture is explained", "was deleted" in shown.stderr, shown)
 check("stops", recallos("stop").returncode == 0)
 check("no program is left behind", wait(lambda: running() == 0, 20), running())
 print((home / "daemon.log").read_text(encoding="utf-8"))
