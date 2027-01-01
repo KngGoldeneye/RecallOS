@@ -21,6 +21,7 @@ from windows_tools import (
     close_programs,
     edge,
     failures,
+    find,
     home,
     move,
     press,
@@ -79,7 +80,9 @@ for name, command, private in BROWSERS:
     subprocess.Popen([*command, page])
     check(f"{name}: normal window opens", in_front(title), context.current())
     time.sleep(6)
-    press("ctrl", "s", pause=6)
+    press("ctrl", "s", pause=1)
+    check(f"{name}: dialog opens", wait(lambda: find("Save As"), 30))
+    time.sleep(6)
     print("save as, normal:", context.current(), flush=True)
     check(f"{name}: normal window is not taken for private",
           not context.current().private, context.current())
