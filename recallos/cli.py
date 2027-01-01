@@ -263,6 +263,9 @@ def cmd_cleanup(cfg, args):
         chosen = store.pictures(before, args.app)
     else:
         everything = store.pictures()
+        if waiting := store.stats()["unread"]:
+            print(f"{waiting} more picture(s) are left out, because their text has not been read"
+                  " yet. Leave RecallOS running for that.\n")
         if not everything:
             print("There are no pictures to delete.")
             return 0
@@ -305,7 +308,7 @@ def _choose_pictures(pictures: list, sizes: dict[str, int]) -> list:
         if found and (not options or len(found) > len(options[-1])):
             options.append(found)
             print(f"  {len(options)}  {name:22} {size(found):>9}")
-    answer = input(f"\nWhich ones should go? [1-{len(options)}, or Enter for none] ").strip()
+    answer = input("\nWhich ones should go? Type a number, or press Enter for none: ").strip()
     return options[int(answer) - 1] if answer in map(str, range(1, len(options) + 1)) else []
 
 

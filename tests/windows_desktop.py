@@ -22,6 +22,7 @@ PAGES = {
 }
 root = Path(tempfile.mkdtemp()).resolve()
 os.environ["RECALLOS_HOME"] = str(root / "home")
+sys.stdout.reconfigure(encoding="utf-8")  # OCR can find any character
 # RECALLOS_EXE: check the packaged program instead of the Python package.
 RECALLOS = [os.environ["RECALLOS_EXE"]] if os.environ.get("RECALLOS_EXE") else [
     sys.executable, "-m", "recallos"]

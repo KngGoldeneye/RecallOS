@@ -769,7 +769,8 @@ def test_cleanup_asks(cfg, store, old_and_new, monkeypatch, capsys, answers, lef
     monkeypatch.setattr("builtins.input", lambda text: next(replies))
     cli.main(["cleanup"])
     assert pictures_left(cfg, store, old_and_new[0]) == left
-    assert "chrome" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "chrome" in out and "1 more picture(s) are left out" in out
 
 
 def test_cleaned_picture_is_not_described(cfg, store, old_and_new, monkeypatch):
