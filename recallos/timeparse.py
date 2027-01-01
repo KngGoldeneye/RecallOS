@@ -191,8 +191,8 @@ def _clock(start: datetime, end: datetime, rest: str) -> tuple[datetime, datetim
 
 
 def duration(text: str) -> float:
-    """'15m', '2h' or '3d' in seconds."""
-    match = re.fullmatch(r"(\d+)([mhd])", text.strip().lower())
+    """'15m', '2h', '3d' or '4w' in seconds."""
+    match = re.fullmatch(r"(\d+)([mhdw])", text.strip().lower())
     if not match:
-        raise ValueError(f"not a duration: {text!r} (use for example 15m, 2h or 3d)")
-    return int(match[1]) * {"m": 60, "h": 3600, "d": 86400}[match[2]]
+        raise ValueError(f"not a duration: {text!r} (use for example 15m, 2h, 3d or 4w)")
+    return int(match[1]) * {"m": 60, "h": 3600, "d": 86400, "w": 604800}[match[2]]

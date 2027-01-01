@@ -33,8 +33,13 @@ RecallOS records your screen and makes it searchable. Everything stays on your c
      .\recallos open 42
      .\recallos pause 30m
      .\recallos forget --last 15m
+     .\recallos cleanup
      .\recallos stop
      .\recallos --help
+
+FREE DISK SPACE
+   .\recallos cleanup shows what takes the space and asks which old pictures to delete. Their text
+   stays searchable. The oldest captures are deleted by themselves after 90 days, or beyond 20 GB.
 
 UPDATE
    Run .\recallos stop, then replace the folder with the new one. Your data is kept.

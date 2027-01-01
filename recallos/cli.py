@@ -121,6 +121,10 @@ def cmd_autostart(cfg, args):
         print(f"Start at sign-in: {autostart.state()}")
 
 
+def _size(number: float) -> str:
+    return f"{number / 1e9:.1f} GB" if number >= 1e9 else f"{number / 1e6:.1f} MB"
+
+
 def cmd_status(cfg, args):
     state = "not running"
     if daemon.is_running(cfg.home):
@@ -136,8 +140,10 @@ def cmd_status(cfg, args):
         print(f"Period     {datetime.fromtimestamp(s['first']).strftime(fmt)} to "
               f"{datetime.fromtimestamp(s['last']).strftime(fmt)}")
     print(f"Waiting    {s['unread']} for OCR, {s['unembedded']} for embedding")
-    size = sum(f.stat().st_size for f in cfg.home.rglob("*") if f.is_file())
-    print(f"Disk       {size / 1e6:.1f} MB in {cfg.home}")
+    pictures = store.picture_sizes()
+    other = sum(f.stat().st_size for f in cfg.home.iterdir() if f.is_file())
+    print(f"Disk       {_size(sum(pictures.values()))} in {len(pictures)} pictures,"
+          f" {_size(other)} other, in {cfg.home}")
 
 
 def cmd_pause(cfg, args):
@@ -245,6 +251,64 @@ def cmd_forget(cfg, args):
     print(f"Deleted {store.delete(ids)} capture(s).")
 
 
+def cmd_cleanup(cfg, args):
+    store = _store(cfg)
+    sizes = store.picture_sizes()
+
+    def size(pictures) -> str:
+        return _size(sum(sizes.get(p[1], 0) for p in pictures))
+
+    if args.older_than or args.app:
+        before = time.time() - timeparse.duration(args.older_than) if args.older_than else None
+        chosen = store.pictures(before, args.app)
+    else:
+        everything = store.pictures()
+        if not everything:
+            print("There are no pictures to delete.")
+            return 0
+        chosen = _choose_pictures(everything, sizes)
+    if not chosen:
+        print("Nothing to delete.")
+        return 0
+    what = "picture(s) AND their text" if args.with_text else "picture(s), but keep their text"
+    if not args.yes and input(f"Delete {len(chosen)} {what}? This frees {size(chosen)} and cannot"
+                              " be undone. [y/N] ").strip().lower() != "y":
+        print("Nothing deleted.")
+        return 1
+    freed = size(chosen)
+    if args.with_text:
+        store.delete([p[0] for p in chosen])
+    else:
+        store.delete_pictures(chosen)
+    print(f"Deleted {len(chosen)} picture(s) and freed {freed}.")
+
+
+def _choose_pictures(pictures: list, sizes: dict[str, int]) -> list:
+    """Show what takes the space, and ask what should go."""
+    def total(some) -> int:
+        return sum(sizes.get(p[1], 0) for p in some)
+
+    def size(some) -> str:
+        return _size(total(some))
+
+    print(f"{len(pictures)} pictures take {size(pictures)}. Most of it is from:")
+    apps: dict[str, list] = {}
+    for p in pictures:
+        apps.setdefault(p[2] or "(unknown)", []).append(p)
+    for app, mine in sorted(apps.items(), key=lambda item: -total(item[1]))[:5]:
+        print(_clean(f"  {app:24} {size(mine):>9}"))
+    print("\nYou can still search for the text after a picture is deleted.\n")
+    options = []
+    for name, days in (("older than 90 days", 90), ("older than 30 days", 30),
+                       ("older than 7 days", 7), ("older than 1 day", 1), ("all", 0)):
+        found = [p for p in pictures if p[3] < time.time() - days * 86400]
+        if found and (not options or len(found) > len(options[-1])):
+            options.append(found)
+            print(f"  {len(options)}  {name:22} {size(found):>9}")
+    answer = input(f"\nWhich ones should go? [1-{len(options)}, or Enter for none] ").strip()
+    return options[int(answer) - 1] if answer in map(str, range(1, len(options) + 1)) else []
+
+
 def cmd_reindex(cfg, args):
     store = _store(cfg)
     if not store.has_vec:
@@ -309,6 +373,11 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("--app", help="everything from this app")
     g.add_argument("--all", action="store_true")
     s.add_argument("-y", "--yes", action="store_true", help="do not ask")
+    s = add("cleanup", cmd_cleanup, "free disk space: delete old pictures, but keep their text")
+    s.add_argument("--older-than", metavar="DURATION", help="for example 30d or 8w")
+    s.add_argument("--app", help="only pictures of this app")
+    s.add_argument("--with-text", action="store_true", help="delete their text as well")
+    s.add_argument("-y", "--yes", action="store_true", help="do not ask")
     add("reindex", cmd_reindex, "rebuild embeddings after changing embed_model")
     return p
 
@@ -320,6 +389,10 @@ def welcome(cfg):
 
     print(f"RecallOS {__version__}\n\nRecords your screen and makes it searchable. Everything stays"
           f" on this computer, in\n{cfg.home}\n")
+    used = sum(_store(cfg).picture_sizes().values())
+    if used > 1e9 and yes(f"The pictures take {_size(used)}. Free some space?"):
+        cmd_cleanup(cfg, parser().parse_args(["cleanup"]))
+        print()
     if daemon.is_running(cfg.home):
         cmd_status(cfg, None)
         if yes("\nStop recording?"):

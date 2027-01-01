@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS captures (
     url_source TEXT NOT NULL DEFAULT '',   -- browser | history | ocr
     file_path TEXT NOT NULL DEFAULT '',
     app_path TEXT NOT NULL DEFAULT '',
-    shot TEXT NOT NULL,            -- file name inside shots/
+    shot TEXT NOT NULL,            -- file name inside shots/, or '' once the picture was deleted
     text TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
     stage INTEGER NOT NULL DEFAULT 0,      -- 0 captured, 1 text read, 2 embedded
@@ -202,25 +202,61 @@ class Store:
                     row = self.con.execute(
                         "SELECT shot FROM captures WHERE id = ?", (cid,)).fetchone()
                     if row:
-                        shots.append(row[0])
+                        count += 1
+                        if row[0]:
+                            shots.append(row[0])
                         self.con.execute("DELETE FROM fts WHERE rowid = ?", (cid,))
                         self.con.execute("DELETE FROM captures WHERE id = ?", (cid,))
             for shot in shots:
                 self._remove_shot(self.shots / shot)
-            count += len(shots)
         self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return count
 
     def oldest_beyond(self, max_bytes: float) -> list[int]:
         """The oldest captures, as many as must go for the screenshots to fit in max_bytes."""
-        sizes = {f.name: f.stat().st_size for f in self.shots.iterdir()}
+        sizes = self.picture_sizes()
         excess, ids = sum(sizes.values()) - max_bytes, []
-        for cid, shot in self.con.execute("SELECT id, shot FROM captures ORDER BY last_ts"):
+        for cid, shot in self.con.execute(
+                "SELECT id, shot FROM captures WHERE shot != '' ORDER BY last_ts"):
             if excess <= 0:
                 break
             excess -= sizes.get(shot, 0)
             ids.append(cid)
         return ids
+
+    def picture_sizes(self) -> dict[str, int]:
+        """File name -> bytes."""
+        sizes = {}
+        for file in self.shots.iterdir():
+            try:
+                sizes[file.name] = file.stat().st_size
+            except FileNotFoundError:
+                pass  # just deleted by the daemon
+        return sizes
+
+    def pictures(self, before: float | None = None, app: str | None = None) -> list[tuple]:
+        """Pictures that are no longer needed for search, as (capture id, file, app, last seen).
+
+        Captures whose text has not been read yet are left out.
+        """
+        sql, args = "shot != '' AND stage > 0", []
+        if before is not None:
+            sql, args = sql + " AND last_ts < ?", [*args, before]
+        if app:
+            sql, args = sql + " AND instr(lower(app), lower(?)) > 0", [*args, app]
+        return [tuple(r) for r in self.con.execute(
+            f"SELECT id, shot, app, last_ts FROM captures WHERE {sql}", args)]
+
+    def delete_pictures(self, pictures: list[tuple]):
+        """Delete only the pictures. The captures stay, with their text."""
+        for start in range(0, len(pictures), 500):  # in small steps, so that recording can go on
+            some = pictures[start : start + 500]
+            with self.tx():
+                self.con.executemany(
+                    "UPDATE captures SET shot = '', vision_done = 1 WHERE id = ?",
+                    [(p[0],) for p in some])
+            for _, shot, *_ in some:
+                self._remove_shot(self.shots / shot)
 
     @staticmethod
     def _remove_shot(path: Path) -> bool:
@@ -235,7 +271,13 @@ class Store:
     def remove_orphans(self) -> bool:
         """Delete screenshots that no capture refers to. False if some could not be deleted."""
         limit = time.time() - 60  # newer ones may be about to be added
-        files = [f for f in self.shots.iterdir() if f.stat().st_mtime < limit]
+        files = []
+        for file in self.shots.iterdir():
+            try:
+                if file.stat().st_mtime < limit:
+                    files.append(file)
+            except FileNotFoundError:
+                pass  # just deleted by someone else
         known = {r[0] for r in self.con.execute("SELECT shot FROM captures")}
         return all([self._remove_shot(f) for f in files if f.name not in known])
 
