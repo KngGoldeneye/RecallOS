@@ -26,7 +26,11 @@ jobs:
           step "a: copy over it, terminal still in the folder"
           Copy-Item -Recurse -Force "$env:GITHUB_WORKSPACE\new-0.2.0\RecallOS\*" C:\apps\RecallOS -ErrorAction Stop; .\recallos --version
           step "b: delete it after leaving the folder"
-          Set-Location C:\apps; Remove-Item -Recurse -Force C:\apps\RecallOS -ErrorAction Stop; "removed: $(-not (Test-Path C:\apps\RecallOS))"
+          Set-Location C:\apps
+          try { Remove-Item -Recurse -Force C:\apps\RecallOS -ErrorAction Stop } catch { "first try: $_" }
+          "left: $((Get-ChildItem -Recurse C:\apps\RecallOS -ErrorAction SilentlyContinue | Measure-Object).Count) files"
+          Stop-Process -Name notepad; Start-Sleep 2
+          if (Test-Path C:\apps\RecallOS) { Remove-Item -Recurse -Force C:\apps\RecallOS -ErrorAction Stop }; "removed: $(-not (Test-Path C:\apps\RecallOS))"
           Copy-Item -Recurse "$env:GITHUB_WORKSPACE\new-0.2.0\RecallOS" C:\apps\RecallOS; Set-Location C:\apps\RecallOS
           step "new"; .\recallos --version; .\recallos doctor; .\recallos status; .\recallos search "seat 21A" -n 1
           .\recallos autostart; (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).RecallOS
