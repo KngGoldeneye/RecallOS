@@ -1,0 +1,33 @@
+name: diag
+on: push
+permissions: {contents: read}
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: pip install .
+      - run: winget install UB-Mannheim.TesseractOCR --accept-source-agreements --accept-package-agreements --disable-interactivity
+      - name: update
+        run: |
+          foreach ($v in "0.1.0","0.2.0") { curl.exe -fsSLO "https://github.com/KngGoldeneye/RecallOS/releases/download/v$v/RecallOS-$v-windows-x64.zip"; Expand-Archive "RecallOS-$v-windows-x64.zip" "new-$v" }
+          New-Item -ItemType Directory C:\apps | Out-Null
+          Copy-Item -Recurse new-0.1.0\RecallOS C:\apps\RecallOS
+          Set-Location C:\apps\RecallOS
+          function step($n) { "== $n" }
+          step "old"; .\recallos --version; .\recallos start; .\recallos autostart on
+          "Leave from Gate B12, seat 21A" | Set-Content C:\apps\ticket.txt
+          Start-Process notepad C:\apps\ticket.txt; Start-Sleep 25; .\recallos status; .\recallos search "seat 21A" -n 1
+          step "update as in the notes"; .\recallos stop
+          Remove-Item -Recurse -Force C:\apps\RecallOS -ErrorAction Stop; "removed: $(-not (Test-Path C:\apps\RecallOS\recallos.exe))"
+          Set-Location C:\apps; Copy-Item -Recurse "$env:GITHUB_WORKSPACE\new-0.2.0\RecallOS" C:\apps\RecallOS; Set-Location C:\apps\RecallOS
+          step "new"; .\recallos --version; .\recallos doctor; .\recallos status; .\recallos search "seat 21A" -n 1
+          .\recallos autostart; (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).RecallOS
+          .\recallos start; Start-Sleep 8; .\recallos status
+          step "cleanup"; "1","y" | .\recallos cleanup; .\recallos cleanup --older-than 0m -y; "exit $LASTEXITCODE"
+          .\recallos status; .\recallos search "seat 21A" -n 1; "search exit $LASTEXITCODE"; .\recallos stop
+          Get-Content $HOME\.recallos\daemon.log
+          $global:LASTEXITCODE = 0
