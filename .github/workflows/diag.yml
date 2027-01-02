@@ -22,8 +22,12 @@ jobs:
           "Leave from Gate B12, seat 21A" | Set-Content C:\apps\ticket.txt
           Start-Process notepad C:\apps\ticket.txt; Start-Sleep 25; .\recallos status; .\recallos search "seat 21A" -n 1
           step "update as in the notes"; .\recallos stop
-          Remove-Item -Recurse -Force C:\apps\RecallOS -ErrorAction Stop; "removed: $(-not (Test-Path C:\apps\RecallOS\recallos.exe))"
-          Set-Location C:\apps; Copy-Item -Recurse "$env:GITHUB_WORKSPACE\new-0.2.0\RecallOS" C:\apps\RecallOS; Set-Location C:\apps\RecallOS
+          "processes left: $(@(Get-Process recallos*,tesseract -ErrorAction SilentlyContinue).Count)"
+          step "a: copy over it, terminal still in the folder"
+          Copy-Item -Recurse -Force "$env:GITHUB_WORKSPACE\new-0.2.0\RecallOS\*" C:\apps\RecallOS -ErrorAction Stop; .\recallos --version
+          step "b: delete it after leaving the folder"
+          Set-Location C:\apps; Remove-Item -Recurse -Force C:\apps\RecallOS -ErrorAction Stop; "removed: $(-not (Test-Path C:\apps\RecallOS))"
+          Copy-Item -Recurse "$env:GITHUB_WORKSPACE\new-0.2.0\RecallOS" C:\apps\RecallOS; Set-Location C:\apps\RecallOS
           step "new"; .\recallos --version; .\recallos doctor; .\recallos status; .\recallos search "seat 21A" -n 1
           .\recallos autostart; (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).RecallOS
           .\recallos start; Start-Sleep 8; .\recallos status
