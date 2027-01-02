@@ -102,11 +102,12 @@ for name, command, private in BROWSERS:
         time.sleep(5)
     time.sleep(12)  # the browser saves its history, so that it knows this page
     # --- the same page in a private window, with all kinds of pop-ups ---
-    before = max(r["id"] for r in captures())
     subprocess.Popen([*command, *private, page + "?private"])
     time.sleep(8)
     check(f"{name}: private window is recognised",
           in_front(title) and context.current().private, context.current())
+    time.sleep(4)  # until now, the window before it may have been saved once more
+    before = max(r["id"] for r in captures())
     for what, keys in (("save as", ("ctrl", "s")), ("find", ("ctrl", "f")),
                        ("print", ("ctrl", "p")), ("menu", ("alt", "f"))):
         press(*keys, pause=5)

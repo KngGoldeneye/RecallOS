@@ -42,7 +42,8 @@ FREE DISK SPACE
    stays searchable. The oldest captures are deleted by themselves after 90 days, or beyond 20 GB.
 
 UPDATE
-   Run .\recallos stop, then replace the folder with the new one. Your data is kept.
+   Run .\recallos stop and close the terminal, as Windows does not replace a folder that is open in
+   one. Then replace the folder with the new one. Your data is kept.
 
 REMOVE
    Run .\recallos autostart off and .\recallos stop, then delete the folder.
